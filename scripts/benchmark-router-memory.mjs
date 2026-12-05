@@ -10,10 +10,12 @@ const visits = Number(process.env.GYOS_MEMORY_VISITS ?? 150);
 const backSteps = Number(process.env.GYOS_MEMORY_BACK ?? 20);
 const rounds = Number(process.env.GYOS_MEMORY_ROUNDS ?? 2);
 const rowCount = Number(process.env.GYOS_MEMORY_ROWS ?? 80);
+const fragmentPairs = Number(process.env.GYOS_MEMORY_EXPECT_FRAGMENT_PAIRS ?? visits);
 const publishedPath = process.env.GYOS_MEMORY_BUNDLE;
 const modes = ['full', 'snapshot', 'partial'];
 assert([visits, backSteps, rounds, rowCount].every(n => Number.isSafeInteger(n) && n > 0));
 assert(visits >= 3 && backSteps < visits);
+assert(Number.isSafeInteger(fragmentPairs) && fragmentPairs > 0);
 const published = await readFile(publishedPath || new URL('../dist/gyos.auto.min.js', import.meta.url));
 
 async function buildProbe() {
@@ -200,9 +202,11 @@ async function measure(browser, mode, bundle, round) {
 		const branched = await cdp.send('Page.getNavigationHistory');
 		assert.equal(branched.entries.filter(entry => discard.discardedUrls.includes(entry.url)).length, 0);
 		const expectedGets = mode === 'full' ? 1 : 0;
-		assert(backGets.every(count => count === expectedGets));
-		assert.equal(forwardGets, expectedGets);
-		assert.equal(revisitGets, expectedGets);
+		const cachedHops = mode === 'partial' && bundle === 'instrumented' ? fragmentPairs : visits;
+		assert(backGets.every((count, index) => count === (index < cachedHops ? expectedGets : 1)));
+		const expectedRevisitGets = mode === 'partial' && backSteps > cachedHops ? 1 : expectedGets;
+		assert.equal(forwardGets, expectedRevisitGets);
+		assert.equal(revisitGets, expectedRevisitGets);
 		await page.evaluate(() => window.scrollTo(0, 780));
 		const branchBackGets = await hop('back', branchAt);
 		assert.equal(await page.evaluate(() => window.scrollY), 530);
@@ -241,7 +245,7 @@ try {
 	}
 	const report = {
 		browser: browser.version(), channel, platform: process.platform, osRelease: release(),
-		cpu: cpus()[0]?.model, node: process.version, visits, backSteps, rounds, rowCount,
+		cpu: cpus()[0]?.model, node: process.version, visits, backSteps, rounds, rowCount, fragmentPairs,
 		bundleSha256: Object.fromEntries(Object.entries(bundles).map(([name, bytes]) =>
 			[name, createHash('sha256').update(bytes).digest('hex')])),
 		samples,

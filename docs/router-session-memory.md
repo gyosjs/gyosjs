@@ -34,6 +34,23 @@ The same 12-session benchmark was repeated on the same fixture. The published bu
 
 The benchmark now also traverses the new branch after recording its heap. Partial mode restores the same page and the two scroll positions at 530 and 780 pixels with zero GETs in both directions. A browser regression covers reusing the discarded URL with updated server HTML, then traversing the remaining branch.
 
+## Limiting cached static partials
+
+The candidate retains the last 32 cached partial transitions, with one fragment per direction. Adding a pair over the limit evicts the earliest pair. The same limit applies on browsers without the Navigation API. The branch cleanup also removes the discarded pairs from this budget before recording the new transition.
+
+After eviction, Gyos uses the existing HTML snapshot or GET path. It matches the historical region before applying the partial swap. If the region cannot be matched, Gyos lets the browser load the destination normally. A fetched region reflects server HTML at revisit time.
+
+The 150-visit benchmark was repeated with 40 Back hops. The following measurements are from the published 0.6.2 bundle and the instrumented candidate, both after 150 sequential visits and before the first Back hop.
+
+| Static partial metric | Published 0.6.2 | Candidate |
+| --- | ---: | ---: |
+| Extra DOM nodes after GC | 266,100 | 56,768 |
+| Extra embedder heap after GC | 24.35–24.38 MiB | 5.31–5.74 MiB |
+| GETs for the nearest 32 Back hops | 0 | 0 |
+| GETs for the following 8 Back hops | 0 | 8 |
+
+The candidate held 64 directional fragments at each checkpoint from 50 through 150 visits. Once the fixture branched 40 steps back, it dropped the 64 fragments on the discarded forward branch and recorded two for the new transition. Traversing that new transition restored the page and scroll in both directions with zero GETs. Use `GYOS_MEMORY_BACK=40` and `GYOS_MEMORY_EXPECT_FRAGMENT_PAIRS=32` with the reproduction command to repeat the comparison.
+
 ## Measurement
 
 Each mode runs in two fresh browser contexts against the official `0.6.2` bundle. Two more runs per mode use a diagnostic build of the same source to count router map entries. The diagnostic code reads sizes and counts at checkpoints after the memory counters have been recorded. The harness disables view transitions, lets two animation frames pass and requests two garbage collections at each checkpoint.
