@@ -10,9 +10,9 @@ const page = (attributes = 'lang="en"', content = 'Next') => `<!doctype html><ht
 
 describe('dogfood router integration', () => {
 	beforeEach(() => {
+		document.head.innerHTML = '';
 		history.replaceState({}, '', '/start');
 		__routerTest.resetRouterState();
-		document.head.innerHTML = '';
 		document.documentElement.lang = 'en';
 		document.documentElement.dir = 'ltr';
 		document.body.innerHTML = '<main g-outlet><form g-boost action="/save" method="post"><input name="title" value="Draft"><button name="action" value="publish">Save</button></form></main>';
@@ -67,6 +67,54 @@ describe('dogfood router integration', () => {
 		await __routerTest.navigate({ url: '/fragment', method: 'GET', popstate: true });
 		expect(document.documentElement.lang).toBe('en');
 		expect(document.documentElement.dir).toBe('ltr');
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it('preloads and visits the browser-resolved URL once, then uses the destination base', async () => {
+		document.head.innerHTML = '<base href="/catalog/" target="_blank">';
+		document.querySelector('main')!.innerHTML = '<a href="product" target="_SELF" g-boost g-preload>Product</a>';
+		const link = document.querySelector('a')!;
+		const destination = link.href;
+		const html = page('lang="en"', '<a href="details">Details</a>').replace('</head>', '<base target="reports"></head>');
+		const fetch = vi.fn().mockResolvedValue(response(html, 200, destination));
+		vi.stubGlobal('fetch', fetch);
+		const end = vi.fn(); onNavigationEnd(end);
+		link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+		link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+		link.click();
+		await vi.waitFor(() => expect(end).toHaveBeenCalledTimes(1));
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(fetch.mock.calls[0][0]).toBe(destination);
+		expect(location.href).toBe(destination);
+		expect(document.baseURI).toBe(destination);
+		expect(document.querySelector('base')?.target).toBe('reports');
+	});
+
+	it.each([
+		['inherited target', '<base target="_blank">', '<a href="/next">'],
+		['named target', '', '<a href="/next" target="report">'],
+		['download', '', '<a href="/next" download>'],
+		['fragment', '', '<a href="#section">'],
+		['empty fragment', '', '<a href="#">'],
+		['cross-origin base', '<base href="https://other.test/">', '<a href="next">'],
+		['opt-out ancestor', '', '<section g-no-boost><a href="/next">'],
+	])('leaves %s links to the browser on click and hover', (_name, head, markup) => {
+		document.head.innerHTML = head;
+		document.querySelector('main')!.innerHTML = markup;
+		const link = document.querySelector('a')!;
+		link.setAttribute('g-boost', '');
+		link.setAttribute('g-preload', '');
+		vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+		link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+		const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+		// Observe the router at document level, then suppress jsdom's native navigation.
+		let intercepted: boolean | undefined;
+		window.addEventListener('click', event => {
+			intercepted = event.defaultPrevented;
+			event.preventDefault();
+		}, { once: true });
+		link.dispatchEvent(click);
+		expect(intercepted).toBe(false);
 		expect(fetch).not.toHaveBeenCalled();
 	});
 

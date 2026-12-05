@@ -118,7 +118,7 @@ GyosJS will boost an anchor click when all of these are true:
 - the URL is same-origin
 - the link is not inside `[g-no-boost]`
 - the link is not a download link
-- the link target is missing or `_self`
+- the effective browsing target is empty or `_self` (case-insensitive). A link without its own target inherits the first `<base target>`
 - the link itself is boostable because it has `g-boost` or the document has global boost
 
 This means standard browser expectations are preserved:
@@ -187,7 +187,7 @@ GyosJS does not boost when:
 
 - the clicked link is external
 - the link has `download`
-- the link has `target` other than `_self`
+- the link selects a different browsing context, including through `<base target>`
 - the link or form is inside `[g-no-boost]`
 - the click uses modifier keys
 - no swap target can be resolved
@@ -368,7 +368,9 @@ This is powerful, but it is not a generic virtual DOM. The current morph logic i
 
 ### `g-preload`
 
-Preloads a same-origin anchor response on mouseover.
+Preloads an eligible same-origin HTTP(S) anchor on mouseover. The browser resolves its URL against the current document base. Downloads, same-page fragments, links to another browsing context and links inside `g-no-boost` skip preloading. Explicit `g-preload` can warm a link independently of click boosting once the router has started.
+
+For example, on `/admin/page` with `<base href="/catalog/">`, both hover and click on `<a href="product" g-preload>` use `/catalog/product`. A full-document outlet swap updates the default browsing target and clears the outgoing base URL before inserting the next page. Partial updates keep the current head. A response containing `<base href>` follows the existing native GET fallback.
 
 ```html
 <a g-preload href="/posts.html">Posts</a>

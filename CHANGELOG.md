@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Resolve ordinary boosted links and hover preloads against the active document base. Honor inherited browsing targets and link-level overrides. Downloads, same-page fragments and links inside `g-no-boost` skip hover preloading.
+- Full-document outlet swaps adopt the destination's default link target and discard the previous page's base URL. Partial swaps retain the current document base.
+
 ## [0.5.6] - 2026-11-15
 
 ### Performance

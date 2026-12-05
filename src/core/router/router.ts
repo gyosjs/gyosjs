@@ -890,6 +890,17 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			// The global outlet is also the incoming layout root. Keep its node for
 			// inner swaps, but update attributes such as g-scope and layout classes.
 			try {
+				if (syncDocumentAttributes) {
+					// Incoming base[href] already falls back to a native visit. Drop the
+					// outgoing base before inserting nodes with relative resource URLs.
+					document.head.querySelectorAll('base[href], base[target]').forEach(base => base.remove());
+					const baseTarget = doc.head.querySelector('base[target]')?.getAttribute('target');
+					if (baseTarget != null) {
+						const base = document.createElement('base');
+						base.target = baseTarget;
+						document.head.prepend(base);
+					}
+				}
 					target = await performSwap(target!, src, swapMode, {
 					syncRootAttributes: isFullOutletNavigation,
 					signal: transaction.controller.signal,
@@ -1006,9 +1017,20 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 	}
 }
 
-function shouldBoost(el: Element): boolean {
-	if (el.closest('[g-no-boost]')) return false;
-	return el.hasAttribute('g-boost') || hasGlobalBoost();
+function eligibleAnchorUrl(link: Element): URL | null {
+	if (!(link instanceof HTMLAnchorElement) || !link.getAttribute('href')
+		|| link.hasAttribute('download') || link.closest('[g-no-boost]')) return null;
+	const target = link.getAttribute('target') ?? document.querySelector('base[target]')?.getAttribute('target');
+	if (target && target.toLowerCase() !== '_self') return null;
+
+	let url: URL;
+	try { url = new URL(link.href); }
+	catch { return null; }
+	if (!['http:', 'https:'].includes(url.protocol) || url.origin !== location.origin
+		|| url.username || url.password) return null;
+	// URL.hash is empty for both an absent fragment and a trailing "#".
+	if (url.href.includes('#') && canonicalUrl(url.href) === canonicalUrl(location.href)) return null;
+	return url;
 }
 
 function onClickRouter(element: Element) : void {
@@ -1064,18 +1086,9 @@ function onClick(event: MouseEvent): void {
 	}
 
 	const link = target.closest('a');
-	if (!link) return;
-	const href = link.getAttribute('href');
-	if (!href) return;
-
-	const url = new URL(href, window.location.href);
-	if (url.origin !== window.location.origin) return;
-	if (url.hash && canonicalUrl(url.href) === canonicalUrl(window.location.href)) return;
-	if (link.closest('[g-no-boost]')) return;
-	if (link.hasAttribute('download')) return;
-	if (link.getAttribute('target') && link.getAttribute('target') !== '_self') return;
-
-	if (!shouldBoost(link)) return;
+	if (!link || !(link.hasAttribute('g-boost') || hasGlobalBoost())) return;
+	const url = eligibleAnchorUrl(link);
+	if (!url) return;
 
 	event.preventDefault();
 	// The default changeState is true, as this is commonly used for: navigation, etc.
@@ -1089,13 +1102,8 @@ function onMouseOverCapture(event: MouseEvent): void {
 	const link = target.closest('a[g-preload]');
 	if (!link) return;
 
-	const href = link.getAttribute('href');
-	if (!href) return;
-
-	const url = new URL(href, window.location.href);
-	if (url.origin !== window.location.origin) return;
-
-	preload(url.toString());
+	const url = eligibleAnchorUrl(link);
+	if (url) preload(url.href);
 }
 
 function onSubmit(event: Event): void {

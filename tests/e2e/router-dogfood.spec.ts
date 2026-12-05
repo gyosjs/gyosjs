@@ -31,6 +31,46 @@ async function registerHooks(page: Page) {
 	});
 }
 
+for (const runtime of ['standard', 'csp']) {
+	test(`resolves ordinary links, hover preload and native tabs with a document base (${runtime})`, async ({ page, context }) => {
+		const requests: string[] = [];
+		await context.route('**/gyos-dist/gyos.auto.min.js', route =>
+			route.fulfill({ path: 'dist/gyos.auto.min.js', contentType: 'text/javascript' }));
+		await context.route('**/anchor-base/**', route => {
+			const path = new URL(route.request().url()).pathname;
+			requests.push(`${route.request().resourceType()} ${path}`);
+			const initial = path.endsWith('/start');
+			const links = `<a href="tab" g-preload>New tab</a>
+				<div g-no-boost><a href="skip" target="_self" g-preload>Skip</a></div>
+				<a href="product" target="_self" g-preload>Product</a>`;
+			let body = html(initial ? links : '<a href="details">Details</a>', 'app',
+				initial ? '<base href="/anchor-base/catalog/" target="_blank">' : '');
+			if (runtime === 'standard') body = body.replace('gyos.csp.auto.min.js', 'gyos.auto.min.js');
+			return route.fulfill({ contentType: 'text/html', headers: runtime === 'csp' ? headers('app') : {}, body });
+		});
+
+		await page.goto('/anchor-base/admin/start');
+		await registerHooks(page);
+		await page.getByText('Skip', { exact: true }).hover();
+		const link = page.getByRole('link', { name: 'New tab' });
+		const [tab] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+		await expect(tab).toHaveURL(url => url.pathname === '/anchor-base/catalog/tab');
+		await tab.close();
+		await expect(page).toHaveURL(url => url.pathname === '/anchor-base/admin/start');
+
+		const product = page.getByRole('link', { name: 'Product' });
+		await Promise.all([page.waitForResponse(response => response.url().endsWith('/catalog/product')), product.hover()]);
+		await product.click();
+		await expect.poll(() => page.evaluate(() => (window as any).__after)).toBe(1);
+		await expect(page).toHaveURL(url => url.pathname === '/anchor-base/catalog/product');
+		await expect(page.locator('base')).toHaveCount(0);
+		expect(requests.filter(request => request.startsWith('fetch '))).toEqual(['fetch /anchor-base/catalog/product']);
+		await page.goBack();
+		await expect(page.getByRole('link', { name: 'Product' })).toBeVisible();
+		await expect(page.locator('base')).toHaveAttribute('target', '_blank');
+	});
+}
+
 for (const mode of ['relative', 'base', 'runtime-persist']) {
 	test(`retains a pending ${mode} head provider through boost and history`, async ({ page }) => {
 		await observe(page);
