@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, firefox, webkit } from '@playwright/test';
 
@@ -203,7 +204,11 @@ try {
 		htmlDelayMs: htmlDelay,
 		samples
 	};
-	if (process.argv[2]) await writeFile(process.argv[2], JSON.stringify(report, null, 2) + '\n');
+	const output = process.argv[2];
+	if (output) {
+		await mkdir(dirname(output), { recursive: true });
+		await writeFile(output, JSON.stringify(report, null, 2) + '\n');
+	}
 } finally {
 	await browser?.close();
 	await noBfcacheBrowser?.close();
