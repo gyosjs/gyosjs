@@ -134,3 +134,25 @@ GYOS_BENCH_OUTPUT=test-results/morph-order-phases.json node scripts/benchmark-ss
 ```
 
 For move counts, use the published bundle with the same modes and set `GYOS_BENCH_COUNT_MOVES=1`, `GYOS_BENCH_PROFILE=desktop` and `GYOS_BENCH_SAMPLES=2`. The sample field `rowInsertions` records the observer count.
+
+### Minimal row placement
+
+The candidate applies the same longest increasing subsequence calculation used by keyed `*for` when a `tbody` contains a permutation of uniquely keyed rows and the browser provides `Element.moveBefore()`. It keeps the longest ordered subsequence in place and moves the other rows before the recursive morph continues. Stable order skips the calculation. Changes to the row set, mixed siblings and persisted rows follow the regular morph path.
+
+An interleaved A/B run compared minified standard builds before and after this change. Every sample checked row identity, order, stock and reactive click behavior. The move counts came from a separate observer run, with two samples per case and build. Times are median / p95 in milliseconds, with 12 samples per case and build.
+
+| Desktop order | Baseline moves | Candidate moves | Baseline click to interactive | Candidate click to interactive |
+| --- | ---: | ---: | ---: | ---: |
+| Stable | 0 | 0 | 148.7 / 169.9 | 146.6 / 163.4 |
+| Rotated | 120 | 40 | 176.8 / 218.8 | 146.5 / 172.5 |
+
+On the constrained profile, the instrumented runs isolated the morph phase. Times are median / p95 in milliseconds, with ten samples per case and build.
+
+| Constrained order | Baseline morph | Candidate morph |
+| --- | ---: | ---: |
+| Stable | 104.6 / 256.6 | 112.9 / 506.8 |
+| Rotated | 202.5 / 386.0 | 110.1 / 171.2 |
+
+The rotated morph median fell by 46% and the candidate was faster in all ten pairs. Stable-order timings split five to five, with a slower maximum in the candidate. With ten samples the reported p95 equals the maximum. Both stable cases performed zero row moves.
+
+To repeat the comparison, build the regular bundle and the SSR probe from both checkouts. Set `GYOS_BENCH_BASELINE_BUNDLE` and `GYOS_BENCH_BUNDLE` to their respective output files and use the two morph modes above. Run the regular bundles with the desktop profile and the probes with the constrained profile. Write each result with `GYOS_BENCH_OUTPUT`. Enable `GYOS_BENCH_COUNT_MOVES=1` for the separate move-count run.
