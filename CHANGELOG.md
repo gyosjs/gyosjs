@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.8] - 2026-12-05
+
 ### Fixed
 
 - Avoid a second hover preload when a boosted GET uses the original preload and the pointer stays over a link to the same URL through a full or partial swap.
@@ -275,7 +277,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - This is an experimental `0.x` release. Router, morphing, expression evaluation, and browser edge cases should be evaluated against an application's requirements before production adoption.
 
-[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.5.7...HEAD
+[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.5.8...HEAD
+[0.5.8]: https://github.com/gyosjs/gyosjs/compare/v0.5.7...v0.5.8
 [0.5.7]: https://github.com/gyosjs/gyosjs/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/gyosjs/gyosjs/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/gyosjs/gyosjs/compare/v0.5.4...v0.5.5
