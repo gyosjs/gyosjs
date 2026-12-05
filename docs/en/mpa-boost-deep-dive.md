@@ -1000,6 +1000,8 @@ On `popstate`, GyosJS:
 - restores it immediately if present
 - otherwise performs a normal fetch without changing history again
 
+A snapshot can show HTML from before a successful save. That save clears hover preloads, while Back/Forward can still restore a history snapshot. For a full-outlet flow that should fetch again on history visits, leave `g-snapshot` off the outlets throughout that flow. For an explicit update to the current page, `Gyos.refresh()` fetches the current URL and keeps history and scroll by default.
+
 ### Why this matters
 
 It improves:
