@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, firefox, webkit } from '@playwright/test';
 
@@ -10,42 +10,83 @@ const browsers = { chromium, firefox, webkit };
 const browserName = process.env.GYOS_BENCH_BROWSER || 'chromium';
 const sampleCount = Number(process.env.GYOS_BENCH_SAMPLES || 5);
 const htmlDelay = Number(process.env.GYOS_BENCH_HTML_DELAY || 0);
+const focusProbe = process.env.GYOS_BENCH_FOCUS === '1';
+const runtime = process.env.GYOS_PROBE_RUNTIME || 'standard';
 assert(browsers[browserName], 'Use chromium, firefox or webkit.');
 assert(Number.isInteger(sampleCount) && sampleCount > 0);
 assert(Number.isInteger(htmlDelay) && htmlDelay >= 0);
+assert(['standard', 'csp'].includes(runtime), 'Use standard or csp.');
 
-const bundle = await readFile(new URL('../dist/gyos.auto.min.js', import.meta.url));
+const bundleName = runtime === 'csp' ? 'gyos.csp.auto.min.js' : 'gyos.auto.min.js';
+const bundle = await readFile(process.env.GYOS_PROBE_DIST
+	? resolve(process.env.GYOS_PROBE_DIST, bundleName)
+	: new URL(`../dist/${bundleName}`, import.meta.url));
 const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url)));
 const sessions = new Map();
 const routes = ['start', 'products', 'edit', 'saved'];
 
+function fixtureClient() {
+	Gyos.scope('HistoryPanel', () => ({ clicks: 0 }));
+	if (!location.pathname.startsWith('/app-owned-')) return;
+	document.addEventListener('input', event => {
+		if (event.target.id === 'inspection') sessionStorage.setItem(location.pathname, event.target.value);
+	});
+	Gyos.onAfterNavigate((_url, context) => {
+		if (!context.popstate) return;
+		const field = document.getElementById('inspection');
+		const draft = sessionStorage.getItem(location.pathname);
+		if (field && draft !== null) field.value = draft;
+		document.getElementById('app-focus').focus({ preventScroll: true });
+	});
+}
+
 function render(page, stock, prefix, mode) {
 	const boosted = mode !== 'native';
+	const partial = mode.startsWith('partial-');
+	const fixtureScript = partial || mode === 'app-owned';
+	const scopeMarkup = partial
+		? '<button type="button" @click="clicks++">Mark panel</button><output id="panel-clicks">{clicks}</output>'
+		: '';
+	const inspector = mode === 'removed' && page === 'products' && stock === 14 ? ''
+		: `<input id="inspection" aria-label="Inspection"${mode === 'persist' ? ' g-persist="inspection"' : ''}>`;
+	const panelTarget = partial ? 'g-target="#panel"' : '';
+	const appFocus = mode === 'app-owned' ? '<button type="button" id="app-focus">Page action</button>' : '';
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-		<title>${page}</title><style>
-		html { scroll-behavior: auto !important; }
-		body { min-height: 2400px; margin: 0; }
-		main { padding-top: 60px; }
-		nav { position: fixed; top: 0; padding: 10px; background: white; }
-		#inspection { position: fixed; top: 10px; right: 10px; }
-		</style>${boosted ? '<script defer src="/runtime.js"></script>' : ''}</head>
-		<body ${boosted ? 'g-boost' : ''}><main g-outlet ${mode === 'snapshot' ? 'g-snapshot' : ''} data-page="${page}">
+		<title>${page}</title><link rel="stylesheet" href="/fixture.css">
+		${boosted ? '<script src="/runtime.js"></script>' : ''}
+		${fixtureScript ? '<script src="/fixture.js"></script>' : ''}</head>
+		<body ${boosted ? 'g-boost' : ''}>${mode === 'partial-outer' ? inspector : ''}
+		<main g-outlet ${mode === 'snapshot' ? 'g-snapshot' : ''}>
+		<section id="panel" ${partial ? 'g-scope="HistoryPanel"' : ''}><div id="page-view" data-page="${page}">
 		<nav>
-			<a href="${prefix}/products" g-noscroll>Products</a>
-			<a href="${prefix}/edit" g-noscroll>Edit</a>
+			<a href="${prefix}/products" g-noscroll ${panelTarget}>Products</a>
+			<a href="${prefix}/edit" g-noscroll ${panelTarget}>Edit</a>
 		</nav>
-		<input id="inspection" aria-label="Inspection">
-		<h1>${page}</h1><output id="stock">${stock}</output>
-		${page === 'edit' ? `<form method="post" enctype="application/x-www-form-urlencoded" action="${prefix}/save" g-noscroll>
+		${mode === 'partial-outer' ? '' : inspector}${appFocus}
+		<h1>${page}</h1><output id="stock">${stock}</output>${scopeMarkup}
+		${page === 'edit' ? `<form method="post" enctype="application/x-www-form-urlencoded" action="${prefix}/save" g-noscroll ${panelTarget}>
 			<label>Count <input name="count" type="number" value="${stock}" required></label>
 			<button>Save</button></form>` : ''}
-		</main></body></html>`;
+		</div></section></main></body></html>`;
 }
 
 const server = createServer(async (req, res) => {
 	if (req.url === '/runtime.js') {
-		res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'public, max-age=3600' }).end(bundle);
+		res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }).end(bundle);
 		return;
+	}
+	if (req.url === '/fixture.js') {
+		return res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }).end(`(${fixtureClient})();`);
+	}
+	if (req.url === '/fixture.css') {
+		return res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' }).end(`
+			html { scroll-behavior: auto !important; }
+			body { min-height: 2400px; margin: 0; }
+			main { padding-top: 60px; }
+			nav { position: fixed; top: 0; padding: 10px; background: white; }
+			#inspection { position: fixed; top: 10px; right: 10px; }
+			#app-focus { position: fixed; top: 10px; right: 200px; }
+		`);
 	}
 	const [, id, page] = new URL(req.url, 'http://localhost').pathname.split('/');
 	const session = sessions.get(id);
@@ -63,7 +104,11 @@ const server = createServer(async (req, res) => {
 	if (req.method !== 'GET' || !routes.includes(page)) return res.writeHead(404).end();
 	session.gets.push(page);
 	if (htmlDelay) await delay(htmlDelay);
-	res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': session.cacheControl })
+	const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': session.cacheControl };
+	if (runtime === 'csp') {
+		headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'";
+	}
+	res.writeHead(200, headers)
 		.end(render(page, session.stock, `/${id}`, session.mode));
 });
 
@@ -75,6 +120,7 @@ await new Promise((resolve, reject) => {
 const origin = `http://127.0.0.1:${server.address().port}`;
 const modes = ['native', 'snapshot', 'fetch'];
 if (browserName === 'chromium') modes.push('native-no-bfcache', 'native-no-bfcache-no-store');
+if (focusProbe) modes.push('persist', 'partial-inner', 'partial-outer', 'app-owned', 'removed');
 const options = process.platform === 'win32' && browserName === 'chromium' ? { channel: 'chrome' } : {};
 let browser, noBfcacheBrowser;
 const samples = [];
@@ -91,8 +137,11 @@ async function measure(mode, round) {
 	const context = await activeBrowser.newContext({ reducedMotion: 'reduce' });
 	try {
 		await context.addInitScript(() => {
-			window.historyProbe = { bfcache: false };
+			window.historyProbe = { bfcache: false, fields: {}, documentId: crypto.randomUUID(), cspViolations: [] };
 			window.addEventListener('pageshow', event => { window.historyProbe.bfcache = event.persisted; });
+			document.addEventListener('securitypolicyviolation', event => {
+				window.historyProbe.cspViolations.push(event.effectiveDirective);
+			});
 			// Keep the focused input at departure while using a trusted mouse click.
 			document.addEventListener('mousedown', event => {
 				if (event.target.closest('nav a')) event.preventDefault();
@@ -109,22 +158,45 @@ async function measure(mode, round) {
 
 		async function waitForPage(name) {
 			await page.waitForURL(`**/${id}/${name}`, { waitUntil: 'commit' });
-			await page.locator(`main[data-page="${name}"]`).waitFor();
+			await page.locator(`#page-view[data-page="${name}"]`).waitFor();
 			await settleFrame();
 		}
 
-		const view = () => page.evaluate(() => ({
-			stock: Number(document.querySelector('#stock').textContent),
-			scrollY: Math.round(window.scrollY),
-			focus: document.activeElement.id || document.activeElement.tagName,
-			bfcache: window.historyProbe.bfcache
-		}));
+		const view = (departedDocument = null) => page.evaluate(departedDocument => {
+			const field = document.getElementById('inspection');
+			const name = document.getElementById('page-view').dataset.page;
+			const probe = window.historyProbe;
+			const previous = probe.fields[name];
+			return {
+				stock: Number(document.querySelector('#stock').textContent),
+				scrollY: Math.round(window.scrollY),
+				focus: document.activeElement.id || document.activeElement.tagName,
+				bfcache: probe.bfcache,
+				historyLength: history.length,
+				field: field ? {
+					sameAsOriginal: previous === field,
+					sameAsDeparture: departedDocument === null
+						? null
+						: probe.documentId === departedDocument && probe.departingField === field,
+					value: field.value,
+					selection: [field.selectionStart, field.selectionEnd, field.selectionDirection],
+				} : null,
+			};
+		}, departedDocument);
 
-		async function position(y) {
-			await page.evaluate(y => {
+		async function position(y, draft) {
+			await page.evaluate(({ y, draft }) => {
 				window.scrollTo({ top: y, behavior: 'instant' });
-				document.querySelector('#inspection').focus({ preventScroll: true });
-			}, y);
+				const field = document.getElementById('inspection');
+				field.focus({ preventScroll: true });
+				window.historyProbe.fields[document.getElementById('page-view').dataset.page] = field;
+				if (draft !== undefined) {
+					field.value = draft;
+					if (draft === 'list draft') field.setSelectionRange(1, 4, 'backward');
+					else field.setSelectionRange(2, 6, 'forward');
+					field.dispatchEvent(new Event('input', { bubbles: true }));
+				}
+			}, { y, draft });
 			await settleFrame();
 			const observed = await view();
 			assert.equal(observed.scrollY, y);
@@ -133,18 +205,23 @@ async function measure(mode, round) {
 		}
 
 		async function hop(direction, destination) {
+			assert.deepEqual(await page.evaluate(() => window.historyProbe.cspViolations), []);
+			const departedDocument = await page.evaluate(() => {
+				window.historyProbe.departingField = document.getElementById('inspection');
+				return window.historyProbe.documentId;
+			});
 			const before = session.gets.length;
 			const start = performance.now();
 			await page[direction]({ waitUntil: 'commit' });
 			await waitForPage(destination);
-			return { destination, gets: session.gets.slice(before), elapsedMs: Math.round(performance.now() - start), ...await view() };
+			return { destination, gets: session.gets.slice(before), elapsedMs: Math.round(performance.now() - start), ...await view(departedDocument) };
 		}
 
 		await page.goto(`${origin}/${id}/start`);
 		if (!native) await page.waitForFunction(() => !!window.Gyos);
 		await page.getByRole('link', { name: 'Products' }).click();
 		await waitForPage('products');
-		const listBefore = await position(640);
+		const listBefore = await position(640, focusProbe ? 'list draft' : undefined);
 		await page.getByRole('link', { name: 'Edit' }).click();
 		await waitForPage('edit');
 		await page.getByRole('spinbutton', { name: 'Count' }).fill('14');
@@ -152,7 +229,7 @@ async function measure(mode, round) {
 		await waitForPage('saved');
 		assert.equal(session.writes, 1);
 		assert.equal(session.stock, 14);
-		const savedBefore = await position(920);
+		const savedBefore = await position(920, focusProbe ? 'saved draft' : undefined);
 		const backEdit = await hop('goBack', 'edit');
 		const backList = await hop('goBack', 'products');
 		let refresh;
@@ -173,11 +250,25 @@ async function measure(mode, round) {
 			assert.deepEqual(backList.gets, mode === 'snapshot' ? [] : ['products']);
 			assert.equal(backList.scrollY, listBefore.scrollY);
 			assert.equal(forwardSaved.scrollY, savedBefore.scrollY);
+			assert.equal(backList.historyLength, savedBefore.historyLength);
+			assert.equal(forwardSaved.historyLength, savedBefore.historyLength);
 		}
+		if (mode.startsWith('partial-')) {
+			await page.getByRole('button', { name: 'Mark panel' }).click();
+			assert.equal(await page.locator('#panel-clicks').textContent(), '1');
+		}
+		if (mode === 'app-owned') {
+			assert.equal(backList.field?.value, listBefore.field.value);
+			assert.equal(forwardSaved.field?.value, savedBefore.field.value);
+			assert.equal(backList.focus, 'app-focus');
+			assert.equal(forwardSaved.focus, 'app-focus');
+		}
+		if (mode === 'removed') assert.equal(backList.field, null);
 		assert.equal(forwardSaved.stock, 14);
 		assert.equal(session.writes, 1);
 		assert.deepEqual(errors, []);
-		return { mode, round, listBefore, savedBefore, backEdit, backList, refresh, forwardEdit, forwardSaved };
+		assert.deepEqual(await page.evaluate(() => window.historyProbe.cspViolations), []);
+		return { mode, round, listBefore, savedBefore, backEdit, backList, refresh, forwardEdit, forwardSaved, writes: session.writes };
 	} finally {
 		await context.close();
 		sessions.delete(id);
@@ -199,6 +290,7 @@ try {
 	}
 	const report = {
 		runtimeVersion: version,
+		runtime,
 		bundleSha256: createHash('sha256').update(bundle).digest('hex'),
 		browser: { name: browserName, version: browser.version() },
 		htmlDelayMs: htmlDelay,
