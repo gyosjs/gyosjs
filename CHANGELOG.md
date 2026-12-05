@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - Avoid a second hover preload when a boosted GET uses the original preload and the pointer stays over a link to the same URL through a full or partial swap.
+- Preserve a single DOM island during morph swaps when a `g-persist` placeholder also has an explicit DOM key such as an `id`.
 
 ## [0.5.7] - 2026-12-05
 

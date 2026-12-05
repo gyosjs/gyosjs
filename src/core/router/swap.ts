@@ -228,8 +228,10 @@ function morph(target: HTMLElement, src: HTMLElement): void {
             const toChild = toChildren[idx] || null;
 			let fromChild = fromChildren[idx] || null;
 
-			// Move an existing keyed child into the requested position before morphing it.
-			const requestedKey = explicitKeyFor(toChild);
+			// Persist placeholders have their own placement path below, even when
+			// they also carry an id or another explicit morph key.
+			const toPersistKey = getPersistKey(toChild);
+			const requestedKey = toPersistKey ? null : explicitKeyFor(toChild);
 			if (requestedKey && explicitKeyFor(fromChild) !== requestedKey) {
 				const matchingIndex = fromChildren.findIndex(
 					(candidate, candidateIndex) => candidateIndex > idx && explicitKeyFor(candidate) === requestedKey
@@ -246,7 +248,6 @@ function morph(target: HTMLElement, src: HTMLElement): void {
 			}
 
             // Check if either is persist comment/element
-            const toPersistKey = getPersistKey(toChild);
             const fromPersistKey = getPersistKey(fromChild);
 
             // If toChild is persist, check if we already have matching persist in fromChildren
