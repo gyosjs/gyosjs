@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { __routerTest, navigate, refresh, onNavigationEnd, onBeforeSwap } from '../src/core/router/router';
+import { __routerTest, navigate, refresh, onBeforeNavigate, onNavigationEnd, onBeforeSwap } from '../src/core/router/router';
 
 const html = (text: string) => `<!doctype html><html><head><title>${text}</title></head><body g-boost><main id="page" g-outlet><aside id="panel">${text}</aside></main></body></html>`;
 const response = (text: string, url = location.href, status = 200) => ({
@@ -38,6 +38,61 @@ describe('public GET navigation', () => {
 		expect(document.querySelector('#panel')?.textContent).toBe('Next');
 		expect(location.pathname).toBe('/start'); expect(history.length).toBe(length);
 		expect(window.scrollTo).not.toHaveBeenCalled();
+	});
+
+	it('skips background refresh while an explicit navigation waits for HTML', async () => {
+		let reply!: (value: Response) => void;
+		vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
+		const start = vi.fn();
+		const end = vi.fn();
+		onBeforeNavigate(start);
+		onNavigationEnd(end);
+
+		const foreground = navigate('/next');
+		const caller = new AbortController();
+		const skipped = await refresh({ target: '#panel', background: true, signal: caller.signal });
+		expect(skipped).toMatchObject({ outcome: 'aborted', committed: false, fallback: false, status: null });
+		expect(skipped.signal.aborted).toBe(true);
+		expect(caller.signal.aborted).toBe(false);
+		expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(false);
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(start).toHaveBeenCalledTimes(1);
+		expect(end).not.toHaveBeenCalled();
+
+		reply(response('Next', `${location.origin}/next`));
+		expect(await foreground).toMatchObject({ outcome: 'success', committed: true });
+		expect(end).toHaveBeenCalledTimes(1);
+	});
+
+	it('aborts a background fetch and gives the next visit ownership', async () => {
+		vi.mocked(fetch).mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+			init!.signal!.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true });
+		}));
+		const background = refresh({ target: '#panel', background: true });
+		const foreground = navigate('/next');
+		expect(await background).toMatchObject({ outcome: 'aborted', committed: false, fallback: false });
+		expect(await foreground).toMatchObject({ outcome: 'success', committed: true });
+		expect(location.pathname).toBe('/next');
+		expect(fetch).toHaveBeenCalledTimes(2);
+	});
+
+	it('reports background HTTP, network and invalid response failures without native navigation', async () => {
+		const dispose = vi.fn();
+		onBeforeSwap(dispose);
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response('Unavailable', location.href, 503))
+			.mockRejectedValueOnce(new TypeError('Network unavailable'))
+			.mockResolvedValueOnce(new Response('{"stock": 11}', { headers: { 'Content-Type': 'application/json' } }));
+
+		for (const outcome of ['http-error', 'network-error', 'invalid-response']) {
+			expect(await refresh({ target: '#panel', background: true })).toMatchObject({
+				outcome, committed: false, fallback: false
+			});
+		}
+		expect(fetch).toHaveBeenCalledTimes(3);
+		expect(dispose).not.toHaveBeenCalled();
+		expect(document.querySelector('#panel')?.textContent).toBe('Original');
+		expect(location.pathname).toBe('/start');
 	});
 	it('targets a partial without adopting the full document title', async () => {
 		document.title = 'Original';
