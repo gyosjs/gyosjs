@@ -281,59 +281,65 @@ test('partial history keeps the new branch when it revisits a discarded URL', as
 	expect(requests).toEqual(['middle', 'reused', 'reused']);
 });
 
-test('expired partial history fetches its own region or falls back to a regular page load', async ({ page }) => {
-	const base = '/partial-cap';
-	const fetched: number[] = [];
-	let startDocuments = 0;
-	await page.addInitScript(() => {
-		Object.defineProperty(document, 'startViewTransition', { value: undefined });
-	});
-	await page.route(`**${base}/*`, route => {
-		const number = Number(new URL(route.request().url()).pathname.split('/').at(-1));
-		const boosted = route.request().resourceType() === 'fetch';
-		if (boosted) {
-			fetched.push(number);
-			if (number === 0) {
-				return route.fulfill({ contentType: 'text/html', body: '<aside id="other">Wrong region</aside>' });
-			}
-		} else if (number === 0) {
-			startDocuments++;
-		}
-		return route.fulfill({
-			contentType: 'text/html',
-			body: `<!doctype html><html><head><script src="/gyos-dist/gyos.csp.auto.min.js"></script>
-				<style>body{min-height:2400px}</style></head><body g-boost>
-				<main g-outlet><aside id="shell">Stable shell</aside>
-				<section id="expiring"><h1>Page ${number}</h1></section></main>
-				</body></html>`,
+for (const wrongRegion of [false, true]) {
+	test(`expired partial history handles a refetch (wrong region=${wrongRegion})`, async ({ page }) => {
+		const base = '/partial-cap';
+		const fetched: number[] = [];
+		let startDocuments = 0;
+		await page.addInitScript(() => {
+			Object.defineProperty(document, 'startViewTransition', { value: undefined });
 		});
-	});
-	await page.goto(`${base}/0`);
-	const shell = await page.locator('#shell').elementHandle();
-	for (let index = 1; index <= 34; index++) {
-		await page.evaluate(async ({ base, index }) => {
-			await (window as any).Gyos.navigate(`${base}/${index}`, { target: '#expiring', scroll: false });
-			if (index === 1) window.scrollTo(0, 360);
-		}, { base, index });
-	}
-	await expect(page.locator('h1')).toHaveText('Page 34');
-	for (let index = 33; index >= 2; index--) {
+		await page.route(`**${base}/*`, route => {
+			const index = Number(new URL(route.request().url()).pathname.split('/').at(-1));
+			const boosted = route.request().resourceType() === 'fetch';
+			if (boosted) {
+				fetched.push(index);
+				if (index === 0 && wrongRegion) {
+					return route.fulfill({ contentType: 'text/html', body: '<aside id="other">Wrong region</aside>' });
+				}
+			} else if (index === 0) {
+				startDocuments++;
+			}
+			return route.fulfill({
+				contentType: 'text/html',
+				body: `<!doctype html><html><head><script src="/gyos-dist/gyos.csp.auto.min.js"></script>
+					<style>body{min-height:2400px}</style></head><body g-boost>
+					<main g-outlet><aside id="shell">Stable shell</aside>
+					<section id="expiring"><h1>Page ${index}</h1></section></main>
+					</body></html>`,
+			});
+		});
+		await page.goto(`${base}/0`);
+		await page.evaluate(() => window.scrollTo(0, 360));
+		const shell = await page.locator('#shell').elementHandle();
+		for (let index = 1; index <= 33; index++) {
+			const committed = await page.evaluate(async ({ base, index }) => {
+				const result = await (window as any).Gyos.navigate(`${base}/${index}`, { target: '#expiring', scroll: false });
+				return result.committed && !result.fallback;
+			}, { base, index });
+			expect(committed).toBe(true);
+		}
+		await expect(page.locator('h1')).toHaveText('Page 33');
+		expect(await shell?.evaluate(node => document.getElementById('shell') === node)).toBe(true);
+		for (let index = 32; index >= 1; index--) {
+			await page.goBack();
+			await expect(page.locator('h1')).toHaveText(`Page ${index}`);
+		}
+		expect(fetched).toHaveLength(33);
 		await page.goBack();
-		await expect(page.locator('h1')).toHaveText(`Page ${index}`);
-	}
-	expect(fetched).toHaveLength(34);
-	await page.goBack();
-	await expect(page.locator('h1')).toHaveText('Page 1');
-	await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(360);
-	expect(fetched.slice(34)).toEqual([1]);
-	expect(await shell?.evaluate(node => document.getElementById('shell') === node)).toBe(true);
+		await expect(page.locator('h1')).toHaveText('Page 0');
+		expect(fetched.slice(33)).toEqual([0]);
 
-	await page.goBack();
-	await expect(page.locator('h1')).toHaveText('Page 0');
-	await expect.poll(() => startDocuments).toBe(2);
-	expect(fetched.slice(34)).toEqual([1, 0]);
-	await expect(page.getByText('Wrong region')).toHaveCount(0);
-});
+		if (wrongRegion) {
+			await expect.poll(() => startDocuments).toBe(2);
+			await expect(page.getByText('Wrong region')).toHaveCount(0);
+		} else {
+			await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(360);
+			expect(startDocuments).toBe(1);
+			expect(await shell?.evaluate(node => document.getElementById('shell') === node)).toBe(true);
+		}
+	});
+}
 
 test('same-URL history entries restore their own scroll positions', async ({ page }) => {
 	let requestCount = 0;
