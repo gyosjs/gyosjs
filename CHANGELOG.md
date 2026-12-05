@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-06
+
+### Performance
+
+- Release static partial fragments for discarded forward entries after a new boosted navigation when the browser exposes their history keys.
+- Keep the last 32 cached static partial transitions. Older Back/Forward visits restore the matching region from HTML or use native page navigation if the region is unavailable.
+
 ## [0.6.2] - 2026-12-05
 
 ### Performance
@@ -297,7 +304,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - This is an experimental `0.x` release. Router, morphing, expression evaluation, and browser edge cases should be evaluated against an application's requirements before production adoption.
 
-[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/gyosjs/gyosjs/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/gyosjs/gyosjs/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/gyosjs/gyosjs/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/gyosjs/gyosjs/compare/v0.5.8...v0.6.0

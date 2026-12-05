@@ -1582,6 +1582,8 @@ The current package version as a string.
 
 > **Since 0.5.4: reactive partial history.** Back/Forward reconstructs mounted reactive partial targets from response HTML (a snapshot or a fresh GET), rather than replaying a DOM clone with consumed bindings. Static fragment caching remains available. This does not serialize arbitrary client state.
 
+> **Since 0.6.3, static partial history keeps the last 32 cached transitions.** Back/Forward can restore older entries from a snapshot or a fresh GET. If the response cannot supply the original region, Gyos uses native page navigation.
+
 ### `Gyos.startRouter(options?)`
 
 Start the MPA boost router.
