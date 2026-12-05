@@ -786,6 +786,8 @@ Do not add a global `onAfterNavigate` callback that rescans the document to moun
 
 An ordinary scope inside a destructive swap runs `onUnmount` before the DOM update and mounts again from the incoming markup. A morph can reuse a compatible input node, including its focus and edited value, while its enclosing scope mounts again. A matching `g-persist` island keeps its live scope and widget listeners. Keep widget setup and teardown in `onMount` and `onUnmount` so each mount owns its listeners.
 
+In the upcoming patch, if moving a persisted island drops focus to the document body, Gyos can refocus the same live control after a successful swap. A destination script or lifecycle hook that moves focus takes priority. The control must return to the committed target and remain available for focus.
+
 If a navigation is aborted before commit, the visible scopes stay mounted. If it is aborted while a script is pending after the DOM swap, GyosJS still reconnects persisted islands and mounts the committed scopes. Check `NavigationContext.committed` alongside `outcome` when a hook needs to distinguish those cases.
 
 For a typical boosted navigation, the user-facing order is roughly:
