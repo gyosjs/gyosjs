@@ -68,3 +68,42 @@ node scripts/benchmark-ssr-navigation.mjs
 ```
 
 Repeat a candidate run with `GYOS_BENCH_BUNDLE` set to its locally built bundle. Keep profiles, fixture and hardware fixed for comparisons. For a faster local check, set `GYOS_BENCH_SAMPLES=1` and `GYOS_BENCH_PROFILE=desktop`. The benchmark JSON includes individual samples, runtime and browser versions, and the bundle SHA-256.
+
+## Mount follow-up
+
+The detailed probe splits the default cold inner swap's mount time into scope discovery, template traversal, structural directives, attributes, text, events and effect activation. On the first instrumented constrained run, median costs included 26.3 ms for text, 26.9 ms for effect activation, 24.4 ms for events and 22.6 ms for scope discovery. The inventory fixture has one scope, ordinary SSR text and directive-based controls.
+
+The candidate moves the existing brace check before ancestor and scope lookup in `processTextNodes`. Text with an interpolation candidate still goes through the same scope, ignore and raw-text checks. The change targets the work spent visiting literal text and whitespace.
+
+The table compares 10 interleaved rounds per profile and bundle with `--mount-detail`. Times are medians in milliseconds.
+
+| Profile | Bundle | Text scan | Template parse | Mount |
+| --- | --- | ---: | ---: | ---: |
+| Desktop | 0.6.1 probe | 4.8 | 18.8 | 29.0 |
+| Desktop | Candidate probe | 0.5 | 14.7 | 25.3 |
+| Constrained | 0.6.1 probe | 30.8 | 105.9 | 129.9 |
+| Constrained | Candidate probe | 4.7 | 89.0 | 141.1 |
+
+Text scanning completed faster in every paired round. Total mount had mixed results across rounds, with a higher constrained median in the candidate probe.
+
+The published bundle and an uninstrumented candidate were then run side by side in 20 interleaved rounds per scenario, with a fresh browser context per sample. Each timing cell gives median / p95 in milliseconds.
+
+| Profile | Boost path | Interactive 0.6.1 | Interactive candidate | Two frames 0.6.1 | Two frames candidate | Candidate faster to interactive |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Constrained | Cold | 756.5 / 1303.6 | 692.9 / 1393.3 | 831.7 / 1450.9 | 772.1 / 1556.0 | 15 / 20 |
+| Constrained | Warm | 518.5 / 1131.8 | 461.4 / 1023.9 | 572.8 / 1268.6 | 526.4 / 1189.8 | 12 / 20 |
+| Desktop | Warm | 88.2 / 146.3 | 92.1 / 113.5 | 119.4 / 185.4 | 116.9 / 140.9 | 15 / 20 |
+
+Constrained time-to-interactive medians improved by about 64 ms cold and 57 ms warm. Cold p95 increased by about 90 ms. Desktop warm had a slightly higher median and a lower p95. Use the paired run for comparisons, since absolute timings varied between runs. The steady result is the reduction in text-scan time on this fixture.
+
+To repeat the comparison, use the extracted published bundle from the commands above and build the candidate with `npm run build`.
+
+```bash
+GYOS_BENCH_BASELINE_BUNDLE=test-results/ssr-0.6.1/package/dist/gyos.auto.min.js \
+GYOS_BENCH_BUNDLE=dist/gyos.auto.min.js \
+GYOS_BENCH_MODES=boost-cold,boost-warm GYOS_BENCH_PROFILE=constrained \
+GYOS_BENCH_SAMPLES=20 GYOS_BENCH_OUTPUT=test-results/ssr-text-constrained-ab.json \
+node scripts/benchmark-ssr-navigation.mjs
+```
+
+Use `GYOS_BENCH_PROFILE=desktop` and `GYOS_BENCH_MODES=boost-warm` for the desktop comparison. For the phase comparison, copy the updated probe script into `scripts/` in a separate `v0.6.1` checkout with dev dependencies. Run `node scripts/build-ssr-navigation-probe.mjs --mount-detail` from each checkout. Point the two bundle variables at the probe files and use `GYOS_BENCH_MODES=boost-cold` with 10 samples across both profiles.

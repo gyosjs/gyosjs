@@ -17,6 +17,20 @@ const phases = [
 	['mount', 'mountAll(mountRoots.length > 0 ? mountRoots : undefined);', 'mountAll(mountRoots.length > 0 ? mountRoots : undefined);', true],
 ];
 
+if (process.argv.includes('--mount-detail')) {
+	// The inventory fixture mounts one scope with no structural branches.
+	phases.push(
+		['scopeScan', 'const hasAutoScope =', 'candidates.sort((a, b) => getDepth(b) - getDepth(a));'],
+		['template', 'processParse(el, scope);', 'processParse(el, scope);', true],
+		['templateWalk', 'const allElements = [\n', 'if (fromStructural && mountFunction) {'],
+		['structurals', 'processStructuralDirectives(allElements, scope);', 'processStructuralDirectives(allElements, scope);', true],
+		['attributes', 'allElements.forEach(el => {', 'processTextNodes(element, scope);'],
+		['text', 'processTextNodes(element, scope);', 'processTextNodes(element, scope);', true],
+		['events', 'processEvents(element, scope);', 'processEvents(element, scope);', true],
+		['effects', 'flushEffectCollection();', 'flushEffectCollection();', true],
+	);
+}
+
 function position(code, anchor) {
 	const index = code.indexOf(anchor);
 	assert(index >= 0 && index === code.lastIndexOf(anchor), `Expected one phase anchor: ${anchor}`);

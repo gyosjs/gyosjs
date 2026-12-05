@@ -12,6 +12,9 @@ const rowCount = Number(process.env.GYOS_BENCH_ROWS ?? 160);
 const htmlDelay = Number(process.env.GYOS_BENCH_HTML_DELAY ?? 45);
 const output = process.env.GYOS_BENCH_OUTPUT;
 const bundle = await readFile(process.env.GYOS_BENCH_BUNDLE || new URL('../dist/gyos.auto.min.js', import.meta.url));
+const baselinePath = process.env.GYOS_BENCH_BASELINE_BUNDLE;
+const baseline = baselinePath ? await readFile(baselinePath) : undefined;
+const variants = baseline ? ['baseline', 'candidate'] : ['bundle'];
 assert(Number.isInteger(rounds) && rounds > 0);
 assert(Number.isInteger(rowCount) && rowCount >= 4);
 assert(Number.isInteger(htmlDelay) && htmlDelay >= 0);
@@ -69,7 +72,7 @@ const htmlIds = Array.from({ length: rowCount }, (_, index) => index + 1);
 const rotation = Math.floor(rowCount / 4);
 const productIds = [...htmlIds.slice(rotation), ...htmlIds.slice(0, rotation)];
 
-function render(id, mode, products) {
+function render(id, mode, products, variant) {
 	const rows = (products ? productIds : htmlIds).map(number => `
 		<tr id="item-${number}">
 			<td>SKU-${number}</td><td>Inventory item ${number}</td><td>${number % 19 + Number(products)}</td>
@@ -78,7 +81,7 @@ function render(id, mode, products) {
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 		<title>${products ? 'Products' : 'Stock overview'}</title>
 		<link rel="stylesheet" href="/fixture.css">
-		<script src="/runtime.js"></script><script src="/fixture.js"></script>
+		<script src="/${variant === 'baseline' ? 'control' : 'runtime'}.js"></script><script src="/fixture.js"></script>
 		</head><body ${mode.startsWith('boost') ? 'g-boost' : ''}>
 		<nav><a id="open-products" href="/${id}/products"
 			${mode === 'boost-hover' ? 'g-preload' : ''}
@@ -92,8 +95,9 @@ function render(id, mode, products) {
 }
 
 const server = createServer(async (req, res) => {
-	if (req.url === '/runtime.js') {
-		return res.writeHead(200, { ...assetHeaders, 'Content-Type': 'text/javascript' }).end(bundle);
+	const runtime = req.url === '/runtime.js' ? bundle : req.url === '/control.js' ? baseline : undefined;
+	if (runtime) {
+		return res.writeHead(200, { ...assetHeaders, 'Content-Type': 'text/javascript' }).end(runtime);
 	}
 	if (req.url === '/fixture.js') {
 		return res.writeHead(200, { ...assetHeaders, 'Content-Type': 'text/javascript' }).end(fixtureJs);
@@ -107,7 +111,7 @@ const server = createServer(async (req, res) => {
 		return res.writeHead(404).end();
 	}
 	const products = route === 'products';
-	const body = render(id, visit.mode, products);
+	const body = render(id, visit.mode, products, visit.variant);
 	const length = Buffer.byteLength(body);
 	if (products) {
 		visit.productGets++;
@@ -121,13 +125,13 @@ const server = createServer(async (req, res) => {
 	}).end(body);
 });
 
-async function measure(browser, profileName, mode, round) {
+async function measure(browser, profileName, mode, variant, round) {
 	const profile = profiles[profileName];
 	const native = mode.startsWith('native');
 	const warm = mode.endsWith('-warm');
 	const hover = mode === 'boost-hover';
 	const id = `${profileName}-${mode}-${round}`;
-	const visit = { mode, productGets: 0, productBytes: 0 };
+	const visit = { mode, variant, productGets: 0, productBytes: 0 };
 	requests.set(id, visit);
 	const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
 	try {
@@ -214,7 +218,7 @@ async function measure(browser, profileName, mode, round) {
 		assert.equal(await select.getAttribute('aria-pressed'), 'true');
 		assert.deepEqual(errors, []);
 		return {
-			profile: profileName, mode, round, runtimeVersion, getsBeforeClick, getsAfterClick,
+			profile: profileName, mode, variant, round, runtimeVersion, getsBeforeClick, getsAfterClick,
 			productBytes: visit.productBytes, preloadMs, ...sample,
 		};
 	} finally {
@@ -242,20 +246,23 @@ try {
 		for (let round = 0; round <= rounds; round++) {
 			for (let index = 0; index < selectedModes.length; index++) {
 				const mode = selectedModes[(index + round) % selectedModes.length];
-				const sample = await measure(browser, profile, mode, round);
-				if (round !== 0) samples.push(sample);
+				for (let offset = 0; offset < variants.length; offset++) {
+					const variant = variants[(offset + round) % variants.length];
+					const sample = await measure(browser, profile, mode, variant, round);
+					if (round !== 0) samples.push(sample);
+				}
 			}
 			if (round % 5 === 0 || round === rounds) {
 				console.error(`${profile}: ${round}/${rounds} measured rounds`);
 			}
 		}
 	}
-	const summary = profileNames.flatMap(profile => selectedModes.map(mode => {
-		const group = samples.filter(sample => sample.profile === profile && sample.mode === mode);
+	const summary = profileNames.flatMap(profile => selectedModes.flatMap(mode => variants.map(variant => {
+		const group = samples.filter(sample => sample.profile === profile && sample.mode === mode && sample.variant === variant);
 		const fields = ['interactiveMs', 'frameMs', 'htmlWaitMs', 'htmlRequestMs', 'longTasks', 'longTaskMs'];
 		if (mode === 'boost-hover') fields.push('preloadMs');
 		return {
-			profile, mode, samples: group.length,
+			profile, mode, variant, samples: group.length,
 			getsBeforeClick: group[0].getsBeforeClick,
 			getsAfterClick: group[0].getsAfterClick,
 			samplesWithLongTasks: group.filter(sample => sample.longTasks > 0).length,
@@ -263,11 +270,12 @@ try {
 			phases: Object.fromEntries(Object.keys(group[0].phases).map(phase =>
 				[phase, stats(group.map(sample => sample.phases[phase]))])),
 		};
-	}));
+	})));
 	const report = {
 		browser: browser.version(), channel, node: process.version, platform: process.platform, osRelease: release(),
 		cpu: cpus()[0]?.model, logicalCpus: cpus().length, memoryBytes: totalmem(),
 		bundleSha256: createHash('sha256').update(bundle).digest('hex'),
+		baselineSha256: baseline && createHash('sha256').update(baseline).digest('hex'),
 		rowCount, htmlDelay, profiles, summary, samples,
 	};
 	if (output) {

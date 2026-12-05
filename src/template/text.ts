@@ -47,15 +47,11 @@ export function processTextNodes(el: HTMLElement, scope: any): void {
 
     let node: Node | null;
     while ((node = walker.nextNode())) {
-		if (shouldSkipTextNode(node, el, scope)) continue;
-
         const text = node.textContent || '';
-        if (text.includes('{') && text.includes('}')) {
-            nodesToProcess.push({
-                node: node as Text,
-                template: text
-            });
-        }
+        // Plain SSR text needs no ancestor or scope lookup.
+        if (!text.includes('{') || !text.includes('}')) continue;
+        if (shouldSkipTextNode(node, el, scope)) continue;
+        nodesToProcess.push({ node: node as Text, template: text });
     }
 
     nodesToProcess.forEach(({ node, template }) => {
