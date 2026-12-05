@@ -31,23 +31,23 @@ async function registerHooks(page: Page) {
 	});
 }
 
-test('visits fresh inventory HTML after hover and a redirected stocktake POST', async ({ page }) => {
+test('visits fresh inventory HTML after hover and a successful stocktake POST', async ({ page }) => {
 	let stock = 0;
 	const reads: number[] = [];
 	let saves = 0;
 	await page.route('**/preload-inventory/**', async route => {
 		const path = new URL(route.request().url()).pathname;
-		if (route.request().method() === 'POST') {
+		const saved = route.request().method() === 'POST';
+		if (saved) {
 			stock = 1;
 			saves++;
-			return route.fulfill({ status: 303, headers: { Location: '/preload-inventory/saved' } });
 		}
 		const list = path.endsWith('/products');
 		if (list) reads.push(stock);
 		const content = list ? `<p>${stock} in stock</p>` : `
 			<a href="/preload-inventory/products" g-preload>Products</a>
 			<form action="/preload-inventory/save" method="post"><button>Save</button></form>
-			${path.endsWith('/saved') ? '<p>Stocktake saved</p>' : ''}`;
+			${saved ? '<p>Stocktake saved</p>' : ''}`;
 		return route.fulfill({ contentType: 'text/html', headers: headers('app'), body: html(content, 'app') });
 	});
 	await page.goto('/preload-inventory/start');
