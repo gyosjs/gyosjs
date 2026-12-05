@@ -1004,6 +1004,16 @@ A snapshot can show HTML from before a successful save. That save clears hover p
 
 When a timer or server event refreshes a region, see the [refresh options](./api-reference.md#refresh-options) for yielding to visits and checking the target in a complete SSR response. If several regions come from the same response, refresh their common wrapper to update them with one GET.
 
+### Refresh stock after a server event
+
+In a stock dashboard, render `#stock` inside a page scope such as `StockUpdates`. Open a same-origin `EventSource` in the scope's `onMount`. After a save, the server emits `stock-changed`. The dashboard marks the region as needing a refresh and fetches the latest HTML.
+
+```js
+await Gyos.refresh({ target: '#stock', background: true, strictSource: true });
+```
+
+If the router yields to a visit, keep the pending update. Use `onNavigationEnd` to schedule another attempt once the router has finished. While a refresh is in flight, keep at most one pending update for later events. When the scope unmounts, close the stream, unsubscribe from the hook, cancel any timer, and abort pending work. Refresh once when the stream opens to recover changes made during a disconnect. The runnable two-tab fixture includes the scope and the SSE server. [Fixture and results](../live-stock-findings.md)
+
 ### Why this matters
 
 It improves:
