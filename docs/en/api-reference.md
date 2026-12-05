@@ -24,7 +24,7 @@ The promise resolves with `NavigationContext`, including `outcome`, `status`, `c
 
 ### Refresh options
 
-The options below are unreleased. Both are opt-in and belong to `RefreshOptions`, exported by the standard and CSP entries.
+These options are available since 0.6.0. Both are opt-in and belong to `RefreshOptions`, exported by the standard and CSP entries.
 
 | Option | Behavior when enabled |
 | --- | --- |

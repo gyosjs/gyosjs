@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-05
+
 ### Added
 
 - Add the opt-in `background` refresh option so pending visits and form submissions take priority over automatic HTML updates.
@@ -282,7 +284,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - This is an experimental `0.x` release. Router, morphing, expression evaluation, and browser edge cases should be evaluated against an application's requirements before production adoption.
 
-[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.5.8...HEAD
+[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/gyosjs/gyosjs/compare/v0.5.8...v0.6.0
 [0.5.8]: https://github.com/gyosjs/gyosjs/compare/v0.5.7...v0.5.8
 [0.5.7]: https://github.com/gyosjs/gyosjs/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/gyosjs/gyosjs/compare/v0.5.5...v0.5.6
