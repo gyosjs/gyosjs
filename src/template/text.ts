@@ -61,7 +61,8 @@ export function processTextNodes(el: HTMLElement, scope: any): void {
         queueReactiveEffect(parent, () => {
             // Get scope from nearest parent element with scope
             const currentScope = getScopeFromElement(node.parentElement!) || scope;
-            node.textContent = interpolate(template, currentScope);
+            const value = interpolate(template, currentScope);
+            if (node.data !== value) node.data = value;
         });
     });
 }
