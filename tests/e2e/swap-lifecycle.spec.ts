@@ -3,6 +3,46 @@ import { expect, test } from '@playwright/test';
 const base = '/swap-lifecycle';
 const bundle = '/gyos-dist/gyos.csp.auto.min.js';
 
+for (const fallback of [false, true]) {
+	test(`morph rotates keyed rows with a focused dirty input (fallback=${fallback})`, async ({ page }) => {
+		await page.route('**/keyed-table/*', route => {
+			const next = route.request().url().endsWith('/next');
+			const order = next ? ['b', 'c', 'd', 'a'] : ['a', 'b', 'c', 'd'];
+			const rows = order.map(id => `<tr id="${id}"><td>${id}-${next ? 'new' : 'old'}</td><td><input value="server"></td></tr>`);
+			return route.fulfill({ contentType: 'text/html', body: `<!doctype html><head><script src="${bundle}"></script></head>
+				<body g-boost><main g-outlet><table><tbody>${rows.join('\n')}</tbody></table></main></body>` });
+		});
+		await page.goto('/keyed-table/start');
+		await page.locator('#a input').fill('draft');
+		const result = await page.evaluate(async forceFallback => {
+			const body = document.querySelector('tbody')!;
+			if (forceFallback) Object.defineProperty(body, 'moveBefore', { value: undefined });
+			const nativeMove = typeof (body as any).moveBefore === 'function';
+			const originals = new Map(Array.from(body.rows, row => [row.id, row]));
+			const field = body.querySelector('input')!;
+			field.setSelectionRange(1, 4);
+			let moves = 0;
+			const observer = new MutationObserver(records => {
+				for (const record of records) moves += record.addedNodes.length;
+			});
+			observer.observe(body, { childList: true });
+			await (window as any).Gyos.navigate('/keyed-table/next', { swap: 'morph', scroll: false });
+			observer.disconnect();
+			return {
+				nativeMove, moves, same: Array.from(body.rows).every(row => row === originals.get(row.id)),
+				labels: Array.from(body.rows, row => row.cells[0].textContent),
+				focused: field === document.activeElement, value: field.value, selection: [field.selectionStart, field.selectionEnd],
+			};
+		}, fallback);
+		expect(result.moves).toBe(result.nativeMove ? 1 : 3);
+		expect(result.same).toBe(true);
+		expect(result.labels).toEqual(['b-new', 'c-new', 'd-new', 'a-new']);
+		expect(result.focused).toBe(true);
+		expect(result.value).toBe('draft');
+		expect(result.selection).toEqual([1, 4]);
+	});
+}
+
 function scopeMarkup(id: string, attributes = '') {
 	return `<section id="${id}" ${attributes} g-scope="Lifecycle">
 		<input id="${id}-input" g-ref="input" value="server"><button @click="increment()">Increment</button><output>{ count }</output>

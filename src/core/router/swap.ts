@@ -1,3 +1,4 @@
+import { retainedIndices } from '../../utils/keyed-order';
 import { log } from "../../utils/helpers";
 import { executeScripts, executeScriptsInNodes } from "./script";
 
@@ -121,6 +122,53 @@ function morph(target: HTMLElement, src: HTMLElement): void {
 		| { kind: 'select'; values: string[] }
 		| { kind: 'textarea'; value: string };
 
+	// Reorder a permutation of keyed table rows in the fewest state-preserving
+	// moves. Mixed children and structural changes use the normal morph walk.
+	const placeTableRows = (parent: Element & { moveBefore?: (row: Node, anchor: Node | null) => void }, current: ChildNode[], incoming: ChildNode[]): boolean => {
+		if (parent.tagName !== 'TBODY' || typeof parent.moveBefore !== 'function'
+			|| current.length !== incoming.length) return false;
+
+		const positions = new Map<string, number>();
+		for (const [index, row] of current.entries()) {
+			if (!(row instanceof HTMLTableRowElement) || row.hasAttribute('g-persist')) return false;
+			const key = explicitKeyFor(row);
+			if (!key || positions.has(key)) return false;
+			positions.set(key, index);
+		}
+		const order: number[] = [];
+		for (const row of incoming) {
+			if (!(row instanceof HTMLTableRowElement) || row.hasAttribute('g-persist')) return false;
+			const key = explicitKeyFor(row);
+			if (!key) return false;
+			const index = positions.get(key);
+			if (index === undefined) return false;
+			order.push(index);
+			positions.delete(key);
+		}
+
+		const retained = retainedIndices(order);
+		const active = parent.ownerDocument.activeElement;
+		const field = (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && parent.contains(active)
+			? active : null;
+		const start = field?.selectionStart;
+		const end = field?.selectionEnd;
+		const direction = field?.selectionDirection;
+		let anchor: ChildNode | null = null;
+		for (let i = order.length - 1; i >= 0; i--) {
+			const row = current[order[i]];
+			// A custom element callback may have reparented a row.
+			if (row.parentNode !== parent || (anchor && anchor.parentNode !== parent)) break;
+			if (!retained.has(i)) parent.moveBefore(row, anchor);
+			anchor = row;
+		}
+		// Some engines keep focus during a move but reset the selection.
+		if (field && field === parent.ownerDocument.activeElement && start != null && end != null
+			&& (field.selectionStart !== start || field.selectionEnd !== end || field.selectionDirection !== direction)) {
+			field.setSelectionRange(start, end, direction ?? undefined);
+		}
+		return true;
+	};
+
 	const captureDirtyFormState = (element: Element): FormState | null => {
 		if (element instanceof HTMLInputElement) {
 			const checkable = element.type === 'checkbox' || element.type === 'radio';
@@ -222,6 +270,7 @@ function morph(target: HTMLElement, src: HTMLElement): void {
             }
         });
 
+		let triedRowPlacement = false;
         // Process children
         let idx = 0;
         while (idx < toChildren.length || idx < fromChildren.length) {
@@ -233,6 +282,13 @@ function morph(target: HTMLElement, src: HTMLElement): void {
 			const toPersistKey = getPersistKey(toChild);
 			const requestedKey = toPersistKey ? null : explicitKeyFor(toChild);
 			if (requestedKey && explicitKeyFor(fromChild) !== requestedKey) {
+				if (!triedRowPlacement && fromNode.tagName === 'TBODY') {
+					triedRowPlacement = true;
+					if (placeTableRows(fromNode, fromChildren, toChildren)) {
+						fromChildren = filterNodes(fromNode.childNodes);
+						continue;
+					}
+				}
 				const matchingIndex = fromChildren.findIndex(
 					(candidate, candidateIndex) => candidateIndex > idx && explicitKeyFor(candidate) === requestedKey
 				);

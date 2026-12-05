@@ -1,3 +1,5 @@
+import { retainedIndices } from '../../utils/keyed-order';
+
 /** Keep the longest already-ordered run of rows connected; move only the rest. */
 export function placeKeyedRows(placeholder: Comment, rows: HTMLElement[]): void {
 	const parent = placeholder.parentNode;
@@ -34,22 +36,7 @@ export function placeKeyedRows(placeholder: Comment, rows: HTMLElement[]): void 
 				break;
 			}
 		if (sorted) return;
-		// Patience sorting: indices of a longest increasing subsequence, O(n log n).
-		const tails: number[] = [],
-			predecessors = new Array<number>(order.length).fill(-1);
-		for (let i = 0; i < order.length; i++) {
-			let low = 0,
-				high = tails.length;
-			while (low < high) {
-				const middle = (low + high) >>> 1;
-				if (order[tails[middle]] < order[i]) low = middle + 1;
-				else high = middle;
-			}
-			if (low > 0) predecessors[i] = tails[low - 1];
-			tails[low] = i;
-		}
-		const retained = new Set<number>();
-		for (let i = tails[tails.length - 1]; i >= 0; i = predecessors[i]) retained.add(i);
+		const retained = retainedIndices(order);
 		for (let i = rows.length - 1; i >= 0; i--) {
 			const row = rows[i];
 			if (!retained.has(i) && row.nextSibling !== boundary) parent.insertBefore(row, boundary);
