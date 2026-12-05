@@ -42,7 +42,9 @@ for (const runtime of ['standard', 'csp']) {
 			const initial = path.endsWith('/start');
 			const links = `<a href="tab" g-preload>New tab</a>
 				<div g-no-boost><a href="skip" target="_self" g-preload>Skip</a></div>
-				<a href="product" target="_self" g-preload>Product</a>`;
+				<a href="preview" target="_self" g-preload g-target="#preview" g-current-state>Preview</a>
+				<div id="preview"></div><a href="product" target="_self" g-preload>Product</a>`;
+			if (path.endsWith('/preview')) return route.fulfill({ contentType: 'text/html', body: '<div id="preview">Ready</div>' });
 			let body = html(initial ? links : '<a href="details">Details</a>', 'app',
 				initial ? '<base href="/anchor-base/catalog/" target="_blank">' : '');
 			if (runtime === 'standard') body = body.replace('gyos.csp.auto.min.js', 'gyos.auto.min.js');
@@ -58,13 +60,16 @@ for (const runtime of ['standard', 'csp']) {
 		await tab.close();
 		await expect(page).toHaveURL(url => url.pathname === '/anchor-base/admin/start');
 
-		const product = page.getByRole('link', { name: 'Product' });
-		await Promise.all([page.waitForResponse(response => response.url().endsWith('/catalog/product')), product.hover()]);
-		await product.click();
+		const preview = page.getByRole('link', { name: 'Preview' });
+		await Promise.all([page.waitForResponse(response => response.url().endsWith('/catalog/preview')), preview.hover()]);
+		await preview.click();
+		await expect(page.locator('#preview')).toHaveText('Ready');
 		await expect.poll(() => page.evaluate(() => (window as any).__after)).toBe(1);
+		await page.getByRole('link', { name: 'Product' }).click();
 		await expect(page).toHaveURL(url => url.pathname === '/anchor-base/catalog/product');
 		await expect(page.locator('base')).toHaveCount(0);
-		expect(requests.filter(request => request.startsWith('fetch '))).toEqual(['fetch /anchor-base/catalog/product']);
+		expect(requests.filter(request => request.startsWith('fetch '))).toEqual(['fetch /anchor-base/catalog/preview']);
+		expect(requests.filter(request => request.endsWith('/catalog/product'))).toEqual(['document /anchor-base/catalog/product']);
 		await page.goBack();
 		await expect(page.getByRole('link', { name: 'Product' })).toBeVisible();
 		await expect(page.locator('base')).toHaveAttribute('target', '_blank');
@@ -88,7 +93,9 @@ for (const mode of ['relative', 'base', 'runtime-persist']) {
 			const base = initialBase ? '<base href="/dogfood/assets/">' : '';
 			const src = initialBase ? 'provider.js' : mode === 'base' ? '/dogfood/assets/provider.js' : '/dogfood/provider.js';
 			const provider = mode === 'runtime-persist' ? '' : `<script id="provider" async nonce="${nonce}" src="${src}"></script>`;
-			await route.fulfill({ contentType: 'text/html', headers: headers(nonce), body: html('<a href="/dogfood/b">B</a><a href="/dogfood/c">C</a>', nonce, base + provider) });
+			// Visits that retain a base-URL shell explicitly preserve its head.
+			const keepHead = mode === 'base' ? 'g-current-head' : '';
+			await route.fulfill({ contentType: 'text/html', headers: headers(nonce), body: html(`<a href="/dogfood/b" ${keepHead}>B</a><a href="/dogfood/c" ${keepHead}>C</a>`, nonce, base + provider) });
 		});
 		try {
 			await page.goto('/dogfood/a', { waitUntil: 'domcontentloaded' });

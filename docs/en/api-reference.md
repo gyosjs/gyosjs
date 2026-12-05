@@ -1687,7 +1687,7 @@ The package root exports `Signal`, `SignalOptions`, `Computed`, `Scope`, `ScopeF
 - `g-swap`: choose `inner`, `replace`, `morph`, `append`, or `prepend`; the default is `inner`
 - `g-snapshot`: allow response HTML for this target to be restored during history navigation
 - `g-persist`: keep the same live DOM island across destructive swaps by matching a stable key
-- `g-preload`: warm an eligible same-origin HTTP(S) link on mouseover using its browser-resolved URL. Skip downloads, same-page fragments, other browsing targets (including inherited targets) and `g-no-boost` subtrees. A matching GET navigation consumes the preload.
+- `g-preload`: warm an eligible same-origin HTTP(S) link on mouseover using its browser-resolved URL. Skip downloads, same-page fragments, other browsing targets (including inherited targets) and `g-no-boost` subtrees. Page links leaving a base-URL document use native navigation. A matching boosted GET consumes the preload.
 - `g-current-head`: keep the current title and head when navigating the first global outlet
 - `g-change-state`: force a router action that normally stays on the current URL to push or replace history
 - `g-current-state`: suppress history changes, including redirected non-`GET` history updates

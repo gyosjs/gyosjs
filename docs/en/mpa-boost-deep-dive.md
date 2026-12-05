@@ -370,7 +370,7 @@ This is powerful, but it is not a generic virtual DOM. The current morph logic i
 
 Preloads an eligible same-origin HTTP(S) anchor on mouseover. The browser resolves its URL against the current document base. Downloads, same-page fragments, links to another browsing context and links inside `g-no-boost` skip preloading. Explicit `g-preload` can warm a link independently of click boosting once the router has started.
 
-For example, on `/admin/page` with `<base href="/catalog/">`, both hover and click on `<a href="product" g-preload>` use `/catalog/product`. A full-document outlet swap updates the default browsing target and clears the outgoing base URL before inserting the next page. Partial updates keep the current head. A response containing `<base href>` follows the existing native GET fallback.
+For example, on `/admin/page` with `<base href="/catalog/">`, an ordinary page link to `product` opens `/catalog/product` through native navigation, with no hover request. A link targeting a partial region can still preload the resolved URL. Additive swaps and links with `g-current-head` also retain the base URL. On a page with only `<base target>`, an explicit `target="_self"` allows boosting. A response containing `<base href>` follows the existing native GET fallback.
 
 ```html
 <a g-preload href="/posts.html">Posts</a>

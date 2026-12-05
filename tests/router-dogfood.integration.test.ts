@@ -70,8 +70,8 @@ describe('dogfood router integration', () => {
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
-	it('preloads and visits the browser-resolved URL once, then uses the destination base', async () => {
-		document.head.innerHTML = '<base href="/catalog/" target="_blank">';
+	it('preloads and visits the browser-resolved URL once, then uses the destination target', async () => {
+		document.head.innerHTML = '<base target="_blank">';
 		document.querySelector('main')!.innerHTML = '<a href="product" target="_SELF" g-boost g-preload>Product</a>';
 		const link = document.querySelector('a')!;
 		const destination = link.href;
@@ -96,6 +96,7 @@ describe('dogfood router integration', () => {
 		['download', '', '<a href="/next" download>'],
 		['fragment', '', '<a href="#section">'],
 		['empty fragment', '', '<a href="#">'],
+		['outgoing base URL', '<base href="/catalog/">', '<a href="next">'],
 		['cross-origin base', '<base href="https://other.test/">', '<a href="next">'],
 		['opt-out ancestor', '', '<section g-no-boost><a href="/next">'],
 	])('leaves %s links to the browser on click and hover', (_name, head, markup) => {

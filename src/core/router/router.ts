@@ -890,10 +890,8 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			// The global outlet is also the incoming layout root. Keep its node for
 			// inner swaps, but update attributes such as g-scope and layout classes.
 			try {
-				if (syncDocumentAttributes) {
-					// Incoming base[href] already falls back to a native visit. Drop the
-					// outgoing base before inserting nodes with relative resource URLs.
-					document.head.querySelectorAll('base[href], base[target]').forEach(base => base.remove());
+				if (syncDocumentAttributes && !document.querySelector('base[href]')) {
+					document.head.querySelectorAll('base[target]').forEach(base => base.remove());
 					const baseTarget = doc.head.querySelector('base[target]')?.getAttribute('target');
 					if (baseTarget != null) {
 						const base = document.createElement('base');
@@ -1030,6 +1028,14 @@ function eligibleAnchorUrl(link: Element): URL | null {
 		|| url.username || url.password) return null;
 	// URL.hash is empty for both an absent fragment and a trailing "#".
 	if (url.href.includes('#') && canonicalUrl(url.href) === canonicalUrl(location.href)) return null;
+	// A page visit would need to remove the outgoing base before inserting
+	// relative resources. Let the browser switch documents and enforce base-uri.
+	if (document.querySelector('base[href]') && !link.hasAttribute('g-current-head')
+		&& !['append', 'prepend'].includes(link.getAttribute('g-swap')?.toLowerCase() || '')) {
+		try {
+			if (resolveTarget(link) === findGlobalOutlet()) return null;
+		} catch { return null; }
+	}
 	return url;
 }
 
