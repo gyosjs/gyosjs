@@ -42,8 +42,8 @@ for (const runtime of ['standard', 'csp']) {
 			const initial = path.endsWith('/start');
 			const links = `<a href="tab" g-preload>New tab</a>
 				<div g-no-boost><a href="skip" target="_self" g-preload>Skip</a></div>
-				<a href="preview" target="_self" g-preload g-target="#preview" g-current-state>Preview</a>
-				<div id="preview"></div><a href="product" target="_self" g-preload>Product</a>`;
+				<div id="preview"><a href="preview" target="_self" g-preload g-target="#preview" g-current-state>Preview</a></div>
+				<a href="product" target="_self" g-preload>Product</a>`;
 			if (path.endsWith('/preview')) return route.fulfill({ contentType: 'text/html', body: '<div id="preview">Ready</div>' });
 			let body = html(initial ? links : '<a href="details">Details</a>', 'app',
 				initial ? '<base href="/anchor-base/catalog/" target="_blank">' : '');
