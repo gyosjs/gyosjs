@@ -378,6 +378,8 @@ For example, on `/admin/page` with `<base href="/catalog/">`, an ordinary page l
 
 GyosJS stores the pending fetch in a preload cache and consumes it on the actual navigation if the request is a `GET`.
 
+When a GET consumes a preload, leaving the pointer over a link to the same URL through the swap does not trigger another preload. Moving away and hovering again can warm that URL for another visit. A link with a different query string can preload immediately.
+
 A successful HTTP response to a boosted POST, PUT, PATCH or DELETE clears all earlier hover preloads in this document, including pending requests. This also applies when the server redirects after a write. For example, hovering Products before saving a stocktake cannot supply the old list on the next visit. An HTTP 422 validation response keeps existing preloads.
 
 Use it for:

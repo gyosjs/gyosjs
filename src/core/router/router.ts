@@ -141,6 +141,7 @@ interface Snapshot {
 
 const snapshots = new Map<string, Snapshot>();
 const preloadCache = new Map<string, { request: Promise<Response>; controller: AbortController }>();
+let preloadHover: { url: string; x: number; y: number; used: boolean } | undefined;
 const scrollPositions = new Map<string, { x: number; y: number }>();
 const historyFragments = new Map<string, Map<string, HTMLElement>>();
 let routerStarted = false;
@@ -213,6 +214,8 @@ export function startRouter(options?: RouterOptions): void {
 	document.addEventListener('click', onClick);
 	document.addEventListener('submit', onSubmit);
 	document.addEventListener('mouseover', onMouseOverCapture, true);
+	document.addEventListener('mousemove', onPreloadMouseMove, true);
+	document.addEventListener('mouseleave', clearPreloadHover);
 	window.addEventListener('popstate', onPopState);
 
 	if ('scrollRestoration' in history) {
@@ -512,6 +515,7 @@ function discardPreload(key: string): void {
 }
 
 function clearPreloads(): void {
+	clearPreloadHover();
 	for (const key of preloadCache.keys()) discardPreload(key);
 }
 
@@ -734,6 +738,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 				signal.addEventListener('abort', discard, { once: true });
 				try {
 					response = await waitForNavigation(entry.request, signal);
+					if (response.ok && preloadHover?.url === preloadKey) preloadHover.used = true;
 				} catch (error) {
 					if ((error as Error).name === 'AbortError') throw error;
 					assertActiveNavigation(transaction);
@@ -1112,14 +1117,36 @@ function onClick(event: MouseEvent): void {
 }
 
 function onMouseOverCapture(event: MouseEvent): void {
-	const target = event.target as Element | null;
-	if (!target) return;
-
-	const link = target.closest('a[g-preload]');
+	const link = event.target instanceof Element ? event.target.closest('a[g-preload]') : null;
 	if (!link) return;
 
 	const url = eligibleAnchorUrl(link);
-	if (url) preload(url.href);
+	if (!url) return;
+	const hover = preloadHover;
+	if (hover?.used && hover.url === url.href && (
+		(event.clientX === hover.x && event.clientY === hover.y) ||
+		(event.relatedTarget instanceof Node && link.contains(event.relatedTarget))
+	)) return;
+
+	preloadHover = { url: url.href, x: event.clientX, y: event.clientY, used: false };
+	preload(url.href);
+}
+
+function onPreloadMouseMove(event: MouseEvent): void {
+	const hover = preloadHover;
+	// The browser can retarget mouse events after a swap with the pointer still in place.
+	if (!hover || (event.clientX === hover.x && event.clientY === hover.y)) return;
+	const link = event.target instanceof Element ? event.target.closest('a[g-preload]') : null;
+	if (!(link instanceof HTMLAnchorElement) || link.href !== hover.url) {
+		clearPreloadHover();
+		return;
+	}
+	hover.x = event.clientX;
+	hover.y = event.clientY;
+}
+
+function clearPreloadHover(): void {
+	preloadHover = undefined;
 }
 
 function onSubmit(event: Event): void {
@@ -1200,6 +1227,8 @@ function resetRouterState(): void {
 	document.removeEventListener('click', onClick);
 	document.removeEventListener('submit', onSubmit);
 	document.removeEventListener('mouseover', onMouseOverCapture, true);
+	document.removeEventListener('mousemove', onPreloadMouseMove, true);
+	document.removeEventListener('mouseleave', clearPreloadHover);
 	window.removeEventListener('popstate', onPopState);
 	if (activeNavigation) cancelNavigation(activeNavigation);
 	activeNavigation = null;
