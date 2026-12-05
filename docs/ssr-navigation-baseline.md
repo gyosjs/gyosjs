@@ -107,3 +107,30 @@ node scripts/benchmark-ssr-navigation.mjs
 ```
 
 Use `GYOS_BENCH_PROFILE=desktop` and `GYOS_BENCH_MODES=boost-warm` for the desktop comparison. For the phase comparison, copy the updated probe script into `scripts/` in a separate `v0.6.1` checkout with dev dependencies. Run `node scripts/build-ssr-navigation-probe.mjs --mount-detail` from each checkout. Point the two bundle variables at the probe files and use `GYOS_BENCH_MODES=boost-cold` with 10 samples across both profiles.
+
+## Keyed row order during morph
+
+Two cold full-outlet morphs update the same stock cells. One keeps the 160 keyed rows in place. The other rotates rows 1–40 behind rows 41–160. Both use the same URL and HTML byte count within each round. Each sample checks the position, stock and original DOM identity of every row, then clicks the first row's reactive control.
+
+Times below are median / p95 in milliseconds over 12 rounds per case using the detailed 0.6.1 probe. Case order alternates between rounds. Each sample issues one destination GET.
+
+| Profile | Destination order | Morph alone | Click to interactive |
+| --- | --- | ---: | ---: |
+| Desktop | Stable | 23.0 / 34.0 | 144.2 / 181.2 |
+| Desktop | Rotated | 41.4 / 60.1 | 163.3 / 197.8 |
+| Constrained | Stable | 117.4 / 236.2 | 742.4 / 969.7 |
+| Constrained | Rotated | 159.7 / 220.5 | 768.1 / 912.9 |
+
+Rotation added 42.3 ms to the constrained morph median in this run. The stable case itself still cost 117.4 ms. The constrained p95 changed direction, and with 12 observations it represents the slowest sample.
+
+A separate desktop run on the published 0.6.1 bundle counted direct row insertions on the original table body. Both stable samples recorded zero. Both rotated samples recorded 120, all reusing the original rows. The forward morph loop moves rows 41–160 ahead of row 1 and rescans the parent's children after each move. This rotation admits 40 moves by placing rows 1–40 at the end. A candidate can test fewer moves or cheaper bookkeeping against both orders. The measurements do not attribute the entire timing difference to DOM insertions.
+
+Use the same detailed 0.6.1 probe described above to reproduce the phase timings.
+
+```bash
+GYOS_BENCH_BUNDLE=/path/to/0.6.1/gyos.ssr-probe.min.js \
+GYOS_BENCH_MODES=boost-morph-stable,boost-morph-cold GYOS_BENCH_SAMPLES=12 \
+GYOS_BENCH_OUTPUT=test-results/morph-order-phases.json node scripts/benchmark-ssr-navigation.mjs
+```
+
+For move counts, use the published bundle with the same modes and set `GYOS_BENCH_COUNT_MOVES=1`, `GYOS_BENCH_PROFILE=desktop` and `GYOS_BENCH_SAMPLES=2`. The sample field `rowInsertions` records the observer count.

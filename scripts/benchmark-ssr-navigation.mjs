@@ -27,7 +27,8 @@ const profileNames = process.env.GYOS_BENCH_PROFILE ? [process.env.GYOS_BENCH_PR
 const modes = ['native-cold', 'native-warm', 'boost-cold', 'boost-warm', 'boost-hover', 'boost-morph-cold'];
 const selectedModes = process.env.GYOS_BENCH_MODES?.split(',') ?? modes;
 assert(profileNames.every(name => Object.hasOwn(profiles, name)));
-assert(selectedModes.every(mode => modes.includes(mode)));
+assert(selectedModes.every(mode => modes.includes(mode) || mode === 'boost-morph-stable'));
+const countMoves = process.env.GYOS_BENCH_COUNT_MOVES === '1';
 const requests = new Map();
 
 function setupFixture() {
@@ -73,7 +74,7 @@ const rotation = Math.floor(rowCount / 4);
 const productIds = [...htmlIds.slice(rotation), ...htmlIds.slice(0, rotation)];
 
 function render(id, mode, products, variant) {
-	const rows = (products ? productIds : htmlIds).map(number => `
+	const rows = (products && mode !== 'boost-morph-stable' ? productIds : htmlIds).map(number => `
 		<tr id="item-${number}">
 			<td>SKU-${number}</td><td>Inventory item ${number}</td><td>${number % 19 + Number(products)}</td>
 			<td><button type="button" @click="selected = ${number}" :aria-pressed="selected === ${number}">Select</button></td>
@@ -85,7 +86,7 @@ function render(id, mode, products, variant) {
 		</head><body ${mode.startsWith('boost') ? 'g-boost' : ''}>
 		<nav><a id="open-products" href="/${id}/products"
 			${mode === 'boost-hover' ? 'g-preload' : ''}
-			${mode === 'boost-morph-cold' ? 'g-swap="morph"' : ''}>Products</a></nav>
+			${mode.startsWith('boost-morph-') ? 'g-swap="morph"' : ''}>Products</a></nav>
 		<main g-outlet g-scope="InventoryBenchmark">
 		<h1>${products ? 'Products' : 'Stock overview'}</h1>
 		<p>Selected item <output id="selected" g-text="selected">0</output></p>
@@ -130,7 +131,9 @@ async function measure(browser, profileName, mode, variant, round) {
 	const native = mode.startsWith('native');
 	const warm = mode.endsWith('-warm');
 	const hover = mode === 'boost-hover';
-	const id = `${profileName}-${mode}-${round}`;
+	const morph = mode.startsWith('boost-morph-');
+	const expectedIds = mode === 'boost-morph-stable' ? htmlIds : productIds;
+	const id = `${profileName}-${morph ? 'boost-morph-cold' : mode}-${round}`;
 	const visit = { mode, variant, productGets: 0, productBytes: 0 };
 	requests.set(id, visit);
 	const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
@@ -166,6 +169,20 @@ async function measure(browser, profileName, mode, variant, round) {
 		assert.equal(start.status(), 200);
 		const runtimeVersion = await page.evaluate(() => Gyos.version);
 		const link = page.locator('#open-products');
+		if (morph) await page.evaluate(countMoves => {
+			const body = document.querySelector('tbody');
+			window.ssrProbe.originalRows = new Map(Array.from(body.rows, row => [row.id, row]));
+			if (countMoves) {
+				window.ssrProbe.rowInsertions = 0;
+				new MutationObserver(records => {
+					for (const record of records) {
+						for (const node of record.addedNodes) {
+							if (node.nodeName === 'TR') window.ssrProbe.rowInsertions++;
+						}
+					}
+				}).observe(body, { childList: true });
+			}
+		}, countMoves);
 		let preloadMs = null;
 		if (hover) {
 			const started = performance.now();
@@ -211,10 +228,22 @@ async function measure(browser, profileName, mode, variant, round) {
 		const getsAfterClick = visit.productGets - getsBeforeClick;
 		assert.equal(getsAfterClick, Number(!warm && !hover), 'Expected request count verifies the cache mode');
 		assert.equal(await page.locator('tbody tr').count(), rowCount);
-		assert.equal(await page.locator('tbody tr').first().getAttribute('id'), `item-${productIds[0]}`);
+		assert.equal(await page.locator('tbody tr').first().getAttribute('id'), `item-${expectedIds[0]}`);
+		if (morph) {
+			const verified = await page.evaluate(ids => {
+				const rows = document.querySelector('tbody').rows;
+				return ids.every((id, index) => {
+					const row = rows[index];
+					return row === window.ssrProbe.originalRows.get('item-' + id)
+						&& row.cells[2].textContent === String(id % 19 + 1);
+				});
+			}, expectedIds);
+			assert(verified, 'Every keyed row must retain identity, receive the new stock and occupy its expected index');
+			if (countMoves) sample.rowInsertions = await page.evaluate(() => window.ssrProbe.rowInsertions);
+		}
 		const select = page.locator('tbody button').first();
 		await select.click();
-		await page.waitForFunction(expected => document.querySelector('#selected').textContent === expected, String(productIds[0]));
+		await page.waitForFunction(expected => document.querySelector('#selected').textContent === expected, String(expectedIds[0]));
 		assert.equal(await select.getAttribute('aria-pressed'), 'true');
 		assert.deepEqual(errors, []);
 		return {
