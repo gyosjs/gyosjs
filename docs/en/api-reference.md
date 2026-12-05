@@ -494,6 +494,7 @@ Notes:
 - `g-key` is strongly recommended
 - if no explicit index variable is declared, use `$index`
 - list rendering supports keyed reuse and transitions
+- `null` and `undefined` render an empty list. On GyosJS 0.6.3 and earlier, use `*for="item in (rows() ?? [])"` if a fetch can clear its result while reloading.
 
 ### `*switch`, `*case`, `*default`
 

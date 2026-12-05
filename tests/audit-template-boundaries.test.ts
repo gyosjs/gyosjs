@@ -81,6 +81,47 @@ describe('template ownership boundaries', () => {
     expect(root.querySelector('aside')?.textContent).toBe('End');
   });
 
+  it.each(['', ' g-key="item.id"'])('clears fetched rows during refetch and after failure (%s)', async key => {
+    type Row = { id: number; name: string };
+    let respond!: (response: Response) => void;
+    const request = Gyos.useFetch<Row[]>(() => new Promise<Response>(resolve => { respond = resolve; }));
+    const unmounted = vi.fn();
+    Gyos.scope('FetchedRowChild', () => ({ onUnmount: unmounted }));
+    const { root } = mount(
+      `<div class="row" *for="item in rows()"${key}><input g-model="item.name"><span g-scope="FetchedRowChild"></span></div><footer>Keep</footer>`,
+      { rows: request.data, onUnmount: request.onUnmount }
+    );
+
+    const first = request.refetch();
+    respond(Response.json([{ id: 1, name: 'Previous filter' }]));
+    await first;
+    await flush();
+    const oldRow = root.querySelector('.row')!;
+    expect(oldRow.querySelector('input')?.value).toBe('Previous filter');
+
+    const failed = request.refetch();
+    expect(request.loading()).toBe(true);
+    expect(request.data()).toBeNull();
+    await flush();
+    expect(root.querySelector('.row')).toBeNull();
+    expect(unmounted).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('footer')?.textContent).toBe('Keep');
+
+    respond(new Response(null, { status: 503 }));
+    await failed;
+    await flush();
+    expect(request.error()?.message).toContain('503');
+    expect(root.querySelector('.row')).toBeNull();
+
+    const retry = request.refetch();
+    respond(Response.json([{ id: 1, name: 'Current filter' }]));
+    await retry;
+    await flush();
+    expect(root.querySelector('.row')).not.toBe(oldRow);
+    expect(root.querySelector('input')?.value).toBe('Current filter');
+    expect(unmounted).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['', ' g-key="item"'])('stops structural effects when their root is cleaned up (%s)', async key => {
     const { root, state } = mount(`<section *if="show"><b *for="item in items"${key}>{item}</b></section>`, { show: true, items: [1] });
     await flush();
