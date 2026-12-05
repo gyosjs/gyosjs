@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Performance
+
+- Skip unchanged DOM text writes after evaluating template interpolation.
+
 ### Fixed
 
 - Clear rows when a `*for` source becomes `null` or `undefined`, including while `useFetch` reloads data.
