@@ -19,6 +19,8 @@ Measured on Windows with core `353e0ff`. The runtime reports `0.5.7` and the fix
 
 The fixture uses full-outlet navigation. Partial fragment restore and focus on persisted elements need their own checks before a change to the history contract.
 
+The [0.6.0 focus follow-up](./history-focus-findings.md) separates rebuilt fields, surviving partial controls and persisted islands. It records draft retention and selection alongside focus and GET counts.
+
 ## Reproduce
 
 Build the core, then run the benchmark with the project’s Playwright browser binaries available. On Windows the Chromium run uses installed Chrome. The script starts its own loopback server and records incoming HTML requests.

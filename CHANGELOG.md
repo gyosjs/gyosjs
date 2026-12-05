@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Restore focus to the same control in a persisted island after a completed swap when the destination has not moved focus elsewhere.
+
 ## [0.6.0] - 2026-12-05
 
 ### Added

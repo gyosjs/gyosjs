@@ -21,7 +21,8 @@ const targetSpinner = vi.hoisted(() => ({
 }));
 const persist = vi.hoisted(() => ({
 	detachPersist: vi.fn(),
-	mergePersistIntoLive: vi.fn()
+	mergePersistIntoLive: vi.fn(),
+	trackPersistedFocus: vi.fn(() => null)
 }));
 const scrollFns = vi.hoisted(() => ({
 	handleScroll: vi.fn(),
