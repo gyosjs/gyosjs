@@ -72,6 +72,7 @@ interface NavigateOptions {
 	fresh?: boolean;
 	background?: boolean;
 	strictTarget?: boolean;
+	strictSource?: boolean;
 	onEnd?: (context: NavigationContext) => void;
 	historyFragment?: HTMLElement;
 	historyEntryId?: string | null;
@@ -91,9 +92,15 @@ export interface NavigationOptions {
 export interface RefreshOptions extends NavigationOptions {
 	/** Skip when another router transaction is in progress. */
 	background?: boolean;
+	/** Require the target selector in a complete HTML response. Fragments may omit it. */
+	strictSource?: boolean;
 }
 
-async function visit(url: string | URL, options: NavigationOptions, fresh: boolean, background = false): Promise<NavigationContext> {
+async function visit(
+	url: string | URL,
+	options: NavigationOptions,
+	refreshPolicy?: Pick<NavigateOptions, 'fresh' | 'background' | 'strictSource'>
+): Promise<NavigationContext> {
 	const destination = new URL(url, document.baseURI);
 	if (!['http:', 'https:'].includes(destination.protocol) || destination.origin !== location.origin || destination.username || destination.password) {
 		throw new TypeError('Gyos.navigate requires a same-origin HTTP(S) URL without credentials.');
@@ -110,7 +117,7 @@ async function visit(url: string | URL, options: NavigationOptions, fresh: boole
 		url: destination.href, method: 'GET',
 		changeState: options.history !== 'none', replace: options.history === 'replace',
 		targetSelector: options.target, strictTarget: options.target !== undefined, swapMode: options.swap,
-		currentHead: options.currentHead, scroll: options.scroll, signal: options.signal, fresh, background,
+		currentHead: options.currentHead, scroll: options.scroll, signal: options.signal, ...refreshPolicy,
 		onEnd: context => { result = context; }
 	});
 	return result;
@@ -118,12 +125,17 @@ async function visit(url: string | URL, options: NavigationOptions, fresh: boole
 
 /** Navigate through the boost pipeline. Resolves after navigation-end hooks. */
 export function navigate(url: string | URL, options: NavigationOptions = {}): Promise<NavigationContext> {
-	return visit(url, options, false);
+	return visit(url, options);
 }
 
 /** Fetch the current URL again, preserving history and scroll by default. */
-export function refresh(options: RefreshOptions = {}): Promise<NavigationContext> {
-	return visit(location.href, { history: 'none', scroll: false, ...options }, true, options.background === true);
+export function refresh({ background, strictSource, ...options }: RefreshOptions = {}): Promise<NavigationContext> {
+	if (strictSource === true && options.target === undefined) {
+		return Promise.reject(new TypeError('Gyos.refresh with strictSource requires a target selector.'));
+	}
+	return visit(location.href, { history: 'none', scroll: false, ...options }, {
+		fresh: true, background: background === true, strictSource: strictSource === true
+	});
 }
 
 interface RouterHistoryState {
@@ -814,6 +826,13 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		const doc = html
 			? parseNavigationDocument(html)
 			: document.implementation.createHTMLDocument();
+		const matchedSource = opts.strictSource && opts.targetSelector
+			? doc.querySelector(opts.targetSelector)
+			: null;
+		if (opts.strictSource && !(matchedSource instanceof HTMLElement) && isFullDocument(html || '')) {
+			context.outcome = 'invalid-response';
+			return; // A complete response must identify the requested region before any swap or snapshot.
+		}
 		// Detached parsing cannot tell whether the live CSP permits an incoming base.
 		// Let native navigation enforce base-uri instead of authorizing its URLs ourselves.
 		if (doc.querySelector('base[href]') || opts.historyFragment?.querySelector('base[href]')) {
@@ -829,7 +848,9 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 				? snapshots.get(urlWithoutHash)!.fullDocument : isFullDocument(html || ''));
 
 		// Pick source fragment
-		const src = opts.historyFragment || pickSourceFragment(doc, target, targetOutletIndex);
+		const src = opts.historyFragment || (matchedSource instanceof HTMLElement
+			? matchedSource
+			: pickSourceFragment(doc, target, targetOutletIndex));
 		stripInertFallbackContent(src);
 		assertActiveNavigation(transaction);
 

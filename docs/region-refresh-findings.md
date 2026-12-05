@@ -61,3 +61,30 @@ The normal refresh retains the shared router behavior measured above. With the o
 Chrome 158, Firefox 141, and WebKit 26 produced the same outcomes with standard and CSP bundles. The probe reran the nine original cases and asserted the six opt-in cases above for each combination (90 observations). It measured request order, outcomes, and DOM state. Unit tests also exercise HTTP, network and non-HTML responses, checking that the visible region stays in place and the returned context records the failure.
 
 **Recommendation.** Keep the priority behavior opt-in and review it independently of source matching. A response can still render unexpected HTML when the chosen region is missing, as in the sign-in case above. A future strict source-match contract needs its own fixture for both full documents and intentionally bare fragments.
+
+## Source matching prototype
+
+This second opt-in applies to an explicit live target on `refresh()`. It can be used independently of background priority.
+
+```js
+const result = await Gyos.refresh({
+  target: '#stock',
+  strictSource: true,
+  background: true
+});
+```
+
+A full document is identified by the router's existing leading HTML doctype or opening `<html>` marker. The response can use the same CSS selector to identify the source, including a data attribute when the region lacks an ID. A complete response with no matching element returns `invalid-response` before swap hooks, scope cleanup, or snapshot writes. The returned context retains the HTTP status and final response URL.
+
+| Response fixture | Result with source matching enabled |
+| --- | --- |
+| Full dashboard with the matching wrapper | Both regions update using one GET. |
+| Bare `<p>Stock 11</p>` fragment | Stock updates while the dashboard title, URL, and orders stay in place. |
+| Full Sign in page missing `#stock` | HTTP 200 with `invalid-response`, `committed: false`, and `fallback: false`. The existing stock stays mounted. The result is the same with background priority enabled. |
+| Bare Sign in markup without the document markers | The response is treated as a fragment and renders in the target. This shape is also valid for normal fragment endpoints. |
+
+All 20 probe cases had identical outcomes across Chromium, Firefox, and WebKit with both standard and CSP bundles (120 observations).
+
+The unit regression models a redirected `Response` with a final sign-in URL and checks that rejection preserves the existing live child and previously saved snapshot. A separate Chromium smoke test followed an HTTP 302 to Sign in on a loopback server. It received the final URL in the result and kept the original dashboard title, URL, history length, and stock node. A server that sends sign-in markup as a bare fragment would need to distinguish it in its response contract if clients must reject that shape.
+
+**Recommendation.** Keep `background` and `strictSource` as separate opt-ins so an app can select scheduling, source matching, or both. Retain the existing fallback for callers that intentionally consume fragments or alternate layouts.

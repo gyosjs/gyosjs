@@ -26,7 +26,7 @@ function documentHtml(title, content) {
 		<body g-boost><main id="app" g-outlet>${content}</main></body></html>`;
 }
 
-async function run(browser, scenario, background = false) {
+async function run(browser, scenario, { background = false, strictSource = false } = {}) {
 	const context = await browser.newContext();
 	const page = await context.newPage();
 	page.setDefaultTimeout(30_000);
@@ -71,6 +71,7 @@ async function run(browser, scenario, background = false) {
 			return send(route, '<section id="stock"><p>Stock 11</p><script src="/pending.js"></script></section>');
 		}
 		if (scenario === 'missing-source') return send(route, documentHtml('Sign in', '<h1>Sign in</h1><form></form>'));
+		if (scenario === 'unmarked-source') return send(route, '<h1>Sign in</h1><form></form>');
 		if (scenario === 'bare-fragment') return send(route, '<p>Stock 11</p>');
 		return send(route, update);
 	});
@@ -79,12 +80,13 @@ async function run(browser, scenario, background = false) {
 		await page.goto(`${origin}/dashboard`);
 		assert.deepEqual(errors, []);
 		await page.waitForFunction(() => typeof window.Gyos?.onBeforeNavigate === 'function');
-		await page.evaluate(({ background, scenario }) => {
+		await page.evaluate(({ background, strictSource, scenario }) => {
 			window.regionOutcomes = [];
 			window.refreshResults = [];
+			window.beforeSwapCount = 0;
 			window.foregroundSignals = new Set();
 			window.refreshRegion = selector => {
-				window.Gyos.refresh({ target: selector, background }).then(result => {
+				window.Gyos.refresh({ target: selector, background, strictSource }).then(result => {
 					const { outcome, committed, fallback, status, signal } = result;
 					window.refreshResults.push({ outcome, committed, fallback, status, aborted: signal.aborted });
 				});
@@ -92,6 +94,7 @@ async function run(browser, scenario, background = false) {
 			window.Gyos.onBeforeNavigate((_url, result) => {
 				if (result.trigger?.closest('a')) window.foregroundSignals.add(result.signal);
 			});
+			window.Gyos.onBeforeSwap(() => { window.beforeSwapCount++; });
 			window.Gyos.onNavigationEnd(result => {
 				const { url, outcome, committed, fallback, signal, target } = result;
 				window.foregroundSignals.delete(signal);
@@ -101,7 +104,7 @@ async function run(browser, scenario, background = false) {
 				}
 			});
 			window.initialHistory = history.length;
-		}, { background, scenario });
+		}, { background, strictSource, scenario });
 		const activate = () => page.getByRole('link', { name: 'Open details' }).click();
 		const refresh = selector => page.evaluate(selector => window.refreshRegion(selector), selector);
 		const waitForOutcomes = count => page.waitForFunction(count => window.regionOutcomes.length === count, count);
@@ -154,10 +157,10 @@ async function run(browser, scenario, background = false) {
 		} else {
 			await refresh(scenario === 'grouped' ? '#regions' : '#stock');
 		}
-		const single = ['grouped', 'missing-source', 'bare-fragment', 'guarded-after-click'].includes(scenario)
+		const single = ['grouped', 'missing-source', 'unmarked-source', 'bare-fragment', 'guarded-after-click'].includes(scenario)
 			|| (background && ['background-after-click', 'parallel', 'post-before-background'].includes(scenario));
 		await waitForOutcomes(single ? 1 : 2);
-		if (background) await waitForRefreshes(['parallel', 'click-during-commit'].includes(scenario) ? 2 : 1);
+		if (background || strictSource) await waitForRefreshes(['parallel', 'click-during-commit'].includes(scenario) ? 2 : 1);
 		const result = await page.evaluate(() => ({
 			path: location.pathname, title: document.title,
 			stock: document.getElementById('stock')?.textContent,
@@ -166,9 +169,11 @@ async function run(browser, scenario, background = false) {
 			historyDelta: history.length - window.initialHistory,
 			outcomes: window.regionOutcomes,
 			refreshResults: window.refreshResults,
+			beforeSwapCount: window.beforeSwapCount,
 		}));
 		assert.deepEqual(errors, []);
-		const { refreshResults, ...pageResult } = result;
+		const { refreshResults, beforeSwapCount, ...pageResult } = result;
+		if (strictSource) return { scenario, strictSource, background, requests, ...pageResult, refreshResults, beforeSwapCount };
 		return background
 			? { scenario, background, requests, ...pageResult, refreshResults }
 			: { scenario, requests, ...pageResult };
@@ -176,6 +181,27 @@ async function run(browser, scenario, background = false) {
 		release();
 		await context.close();
 	}
+}
+
+function checkStrictSource(sample) {
+	assert.deepEqual(sample.requests, ['/dashboard']);
+	assert.equal(sample.path, '/dashboard');
+	assert.equal(sample.title, 'Dashboard');
+	assert.equal(sample.historyDelta, 0);
+	const rejected = sample.scenario === 'missing-source';
+	const unmarked = sample.scenario === 'unmarked-source';
+	assert.equal(sample.formInStock, unmarked);
+	const expectedStock = rejected ? 'Stock 10' : 'Stock 11';
+	assert.equal(sample.stock, unmarked ? 'Sign in' : expectedStock);
+	assert.equal(sample.orders, sample.scenario === 'grouped' ? 'Orders 21' : 'Orders 20');
+	assert.equal(sample.beforeSwapCount, rejected ? 0 : 1);
+	assert.deepEqual(sample.refreshResults, [{
+		outcome: rejected ? 'invalid-response' : 'success',
+		committed: !rejected,
+		fallback: false,
+		status: 200,
+		aborted: false,
+	}]);
 }
 
 function checkBackground(sample) {
@@ -232,13 +258,24 @@ try {
 	for (const scenario of ['sequential', 'grouped', 'parallel', 'click-after-background', 'background-after-click',
 		'guarded-after-click', 'click-during-commit', 'bare-fragment', 'missing-source']) {
 		const sample = await run(browser, scenario);
+		if (scenario === 'missing-source') {
+			assert.equal(sample.formInStock, true);
+			assert.equal(sample.outcomes[0].outcome, 'success');
+		}
 		samples.push(sample);
 		console.log(JSON.stringify(sample));
 	}
 	for (const scenario of ['grouped', 'parallel', 'background-after-click', 'click-after-background',
 		'post-before-background', 'click-during-commit']) {
-		const sample = await run(browser, scenario, true);
+		const sample = await run(browser, scenario, { background: true });
 		checkBackground(sample);
+		samples.push(sample);
+		console.log(JSON.stringify(sample));
+	}
+	for (const [scenario, background] of [['grouped', false], ['bare-fragment', false],
+		['missing-source', false], ['missing-source', true], ['unmarked-source', false]]) {
+		const sample = await run(browser, scenario, { strictSource: true, background });
+		checkStrictSource(sample);
 		samples.push(sample);
 		console.log(JSON.stringify(sample));
 	}
