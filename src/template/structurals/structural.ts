@@ -30,6 +30,7 @@ export function setProcessFunction(fn: (element: HTMLElement, scope: any, fromSt
  */
 const templateCache = new WeakMap<HTMLElement, HTMLElement>();
 const FOR_SCOPE_STATE = Symbol('gyos.for-scope-state');
+const EMPTY_FOR_LIST: readonly unknown[] = [];
 
 /**
  * Get cached or create cached template clone
@@ -163,7 +164,7 @@ export function processForDirective(element: HTMLElement, currentScope: any): vo
 
 		const itemVar = match[1].trim();
 		const listExpr = match[2].trim();
-		const list = evaluateExpression(listExpr, currentScope, false);
+		const list = evaluateExpression(listExpr, currentScope, false) ?? EMPTY_FOR_LIST;
 
 		if (!Array.isArray(list)) return;
 

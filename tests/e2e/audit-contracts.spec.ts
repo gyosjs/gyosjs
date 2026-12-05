@@ -66,14 +66,17 @@ for (const build of ['standard', 'csp']) {
       await flush();
       const updated = { rows: [...root.querySelectorAll('b')].map(el => el.textContent), footer: root.querySelector('footer')?.textContent,
         child: root.querySelector('i')?.textContent, result: root.querySelector('output')?.textContent };
+      state.items = undefined;
+      await flush();
+      const cleared = root.querySelectorAll('b').length === 0 && root.querySelector('footer')?.textContent === 'Keep';
       let resolve!: (value: string) => void;
       state.request = new Promise<string>(done => { resolve = done; });
       await flush(); Gyos.cleanup(root);
       const snapshot = root.innerHTML;
       state.items = []; state.show = false; resolve('late'); await flush();
-      return { first, updated, unchanged: root.innerHTML === snapshot };
+      return { first, updated, cleared, unchanged: root.innerHTML === snapshot };
     });
-    expect(result).toEqual({ first: 'before: first', updated: { rows: ['2', '3'], footer: 'Keep', child: 'child', result: 'after: second' }, unchanged: true });
+    expect(result).toEqual({ first: 'before: first', updated: { rows: ['2', '3'], footer: 'Keep', child: 'child', result: 'after: second' }, cleared: true, unchanged: true });
     expect(errors).toEqual([]);
   });
 }
