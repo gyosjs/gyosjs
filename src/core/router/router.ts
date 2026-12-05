@@ -75,6 +75,7 @@ interface NavigateOptions {
 	strictSource?: boolean;
 	onEnd?: (context: NavigationContext) => void;
 	historyFragment?: HTMLElement;
+	staticHistoryFragment?: boolean;
 	historyEntryId?: string | null;
 	scrollSourceEntryId?: string | null;
 }
@@ -143,6 +144,7 @@ interface RouterHistoryState {
 	targetOutletIndex: number | null;
 	swapMode: string;
 	currentHead: boolean;
+	staticFragment?: boolean;
 }
 
 interface GyosHistoryState {
@@ -173,6 +175,8 @@ const preloadCache = new Map<string, { request: Promise<Response>; controller: A
 let preloadHover: { url: string; x: number; y: number; used: boolean } | undefined;
 const scrollPositions = new Map<string, { x: number; y: number }>();
 const historyFragments = new Map<string, Map<string, HTMLElement>>();
+const maxHistoryFragmentPairs = 32;
+const historyFragmentPairs = new Map<string, string>();
 const fragmentEntryIds = new Map<string, string>();
 let routerStarted = false;
 let navigationSequence = 0;
@@ -406,6 +410,29 @@ function getHistoryFragment(entryId: string, neighbourId: string): HTMLElement |
 	return fragment?.cloneNode(true) as HTMLElement | undefined;
 }
 
+function removeHistoryFragmentPair(sourceId: string, destinationId: string): void {
+	historyFragmentPairs.delete(destinationId);
+	for (const [id, peer] of [[sourceId, destinationId], [destinationId, sourceId]]) {
+		const fragments = historyFragments.get(id);
+		fragments?.delete(peer);
+		if (fragments?.size === 0) historyFragments.delete(id);
+	}
+}
+
+function trimFragmentEntryIds(): void {
+	for (const [key, id] of fragmentEntryIds) {
+		if (!historyFragments.has(id)) fragmentEntryIds.delete(key);
+	}
+}
+
+function rememberHistoryFragmentPair(sourceId: string, destinationId: string): void {
+	historyFragmentPairs.set(destinationId, sourceId);
+	if (historyFragmentPairs.size <= maxHistoryFragmentPairs) return;
+	const [oldestDestination, oldestSource] = historyFragmentPairs.entries().next().value!;
+	removeHistoryFragmentPair(oldestSource, oldestDestination);
+	trimFragmentEntryIds();
+}
+
 function pruneForwardFragments(browser: BrowserNavigation, previousForward: BrowserHistoryEntry[]): void {
 	if (!previousForward.length) return;
 	const remaining = new Set(browser.entries().map(entry => entry.key));
@@ -419,13 +446,12 @@ function pruneForwardFragments(browser: BrowserNavigation, previousForward: Brow
 	if (!discarded.size) return;
 	// App-owned pushes can copy a Gyos entry ID into a different browser entry.
 	for (const id of fragmentEntryIds.values()) discarded.delete(id);
-	for (const id of discarded) historyFragments.delete(id);
-	for (const [id, neighbours] of historyFragments) {
-		for (const neighbour of neighbours.keys()) {
-			if (discarded.has(neighbour)) neighbours.delete(neighbour);
+	for (const [destinationId, sourceId] of historyFragmentPairs) {
+		if (discarded.has(destinationId) || discarded.has(sourceId)) {
+			removeHistoryFragmentPair(sourceId, destinationId);
 		}
-		if (!neighbours.size) historyFragments.delete(id);
 	}
+	trimFragmentEntryIds();
 }
 
 function cloneHistoryTarget(target: HTMLElement): HTMLElement | null {
@@ -862,6 +888,23 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		const doc = html
 			? parseNavigationDocument(html)
 			: document.implementation.createHTMLDocument();
+		let restoredSource: HTMLElement | null = null;
+		if (opts.staticHistoryFragment && !opts.historyFragment) {
+			// An evicted fragment may belong to a different region from a bare
+			// response. Let the destination load normally if we cannot match it.
+			try {
+				if (opts.targetSelector) {
+					if (target.matches(opts.targetSelector)) restoredSource = doc.querySelector<HTMLElement>(opts.targetSelector);
+				} else if (opts.targetOutletIndex != null && getOutletIndex(document, target) === opts.targetOutletIndex) {
+					restoredSource = doc.querySelectorAll<HTMLElement>('[g-outlet]')[opts.targetOutletIndex] ?? null;
+				}
+			} catch { /* Invalid historical selector goes through native navigation. */ }
+			if (!(restoredSource instanceof HTMLElement)) {
+				context.outcome = 'invalid-response';
+				fallback(response?.url || finalUrl, true);
+				return;
+			}
+		}
 		const matchedSource = opts.strictSource && opts.targetSelector
 			? doc.querySelector(opts.targetSelector)
 			: null;
@@ -884,7 +927,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 				? snapshots.get(urlWithoutHash)!.fullDocument : isFullDocument(html || ''));
 
 		// Pick source fragment
-		const src = opts.historyFragment || (matchedSource instanceof HTMLElement
+		const src = opts.historyFragment || restoredSource || (matchedSource instanceof HTMLElement
 			? matchedSource
 			: pickSourceFragment(doc, target, targetOutletIndex));
 		stripInertFallbackContent(src);
@@ -917,6 +960,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			const outgoingHistoryFragment = changesState && !opts.replace && !isFullOutletNavigation
 				? cloneHistoryTarget(target!)
 				: null;
+			if (outgoingHistoryFragment) routerHistoryState.staticFragment = true;
 			let historyEdge: { currentEntryId: string; nextEntryId: string } | null = null;
 			let committedRoots: Node[] = [];
 			let finalized = false;
@@ -984,6 +1028,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 							fragmentEntryIds.set(destinationEntry.key, nextEntryId);
 						}
 						setHistoryFragment(currentEntryId, nextEntryId, outgoingHistoryFragment);
+						rememberHistoryFragmentPair(currentEntryId, nextEntryId);
 						historyEdge = { currentEntryId, nextEntryId };
 					}
 					currentHistoryEntryId = nextEntryId;
@@ -1304,6 +1349,7 @@ function onPopState(event: PopStateEvent): void {
 		targetOutletIndex: routerState?.targetOutletIndex,
 		swapMode: routerState?.swapMode,
 		currentHead: routerState?.currentHead,
+		staticHistoryFragment: routerState?.staticFragment,
 		historyFragment: sourceEntryId && destinationEntryId
 			? getHistoryFragment(destinationEntryId, sourceEntryId)
 			: undefined,
@@ -1330,6 +1376,7 @@ function resetRouterState(): void {
 	clearPreloads();
 	scrollPositions.clear();
 	historyFragments.clear();
+	historyFragmentPairs.clear();
 	fragmentEntryIds.clear();
 	currentUrl = canonicalUrl(window.location.href, true);
 	currentHistoryEntryId = (history.state as GyosHistoryState | null)?.gyosEntryId || null;
