@@ -147,6 +147,12 @@ function morph(target: HTMLElement, src: HTMLElement): void {
 		}
 
 		const retained = retainedIndices(order);
+		const active = parent.ownerDocument.activeElement;
+		const field = (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && parent.contains(active)
+			? active : null;
+		const start = field?.selectionStart;
+		const end = field?.selectionEnd;
+		const direction = field?.selectionDirection;
 		let anchor: ChildNode | null = null;
 		for (let i = order.length - 1; i >= 0; i--) {
 			const row = current[order[i]];
@@ -154,6 +160,11 @@ function morph(target: HTMLElement, src: HTMLElement): void {
 			if (row.parentNode !== parent || (anchor && anchor.parentNode !== parent)) break;
 			if (!retained.has(i)) parent.moveBefore(row, anchor);
 			anchor = row;
+		}
+		// Some engines keep focus during a move but reset the selection.
+		if (field && field === parent.ownerDocument.activeElement && start != null && end != null
+			&& (field.selectionStart !== start || field.selectionEnd !== end || field.selectionDirection !== direction)) {
+			field.setSelectionRange(start, end, direction ?? undefined);
 		}
 		return true;
 	};
