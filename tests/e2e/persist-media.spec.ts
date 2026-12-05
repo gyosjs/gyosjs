@@ -11,9 +11,9 @@ function sound() {
 	return wav;
 }
 
-for (const mode of ['inner', 'replace', 'morph']) {
+for (const mode of ['inner', 'replace', 'morph', 'page-outlet']) {
 	for (const interrupted of [false, true]) {
-		test(`body ${mode} preserves playing audio across ${interrupted ? 'aborted' : 'completed'} slow scripts`, async ({ page, browserName }) => {
+		test(`${mode === 'page-outlet' ? 'shell player outside the outlet' : `body ${mode}`} preserves playing audio across ${interrupted ? 'aborted' : 'completed'} slow scripts`, async ({ page, browserName }) => {
 			test.skip(process.platform === 'win32' && browserName === 'webkit', 'Windows WebKit cannot play the PCM fixture (NotSupportedError); Linux CI exercises playback.');
 			let release!: () => void, requested!: () => void;
 			const gate = new Promise<void>(resolve => { release = resolve; });
@@ -34,11 +34,18 @@ for (const mode of ['inner', 'replace', 'morph']) {
 					requested(); await gate;
 					return route.fulfill({ contentType: 'text/javascript', body: 'window.mediaScriptLoaded = true;' });
 				}
+				const pageControls = `<button id="play" onclick="document.querySelector('audio').play()">Play</button>
+					${path.endsWith('/next') ? '<script src="/persist-media/slow.js"></script>' : ''}`;
+				const player = `<section id="player" g-persist="audio-player">
+					<audio id="audio" loop src="/persist-media/sound.wav"></audio>
+					<input id="seek" type="range" aria-label="Seek">
+					</section><div id="toast" g-persist="toast" role="status" hidden></div>`;
+				const outlet = mode === 'page-outlet' ? '' : 'g-outlet g-snapshot';
+				const content = mode === 'page-outlet'
+					? `<main id="page-outlet" g-outlet g-snapshot>${pageControls}</main>${player}`
+					: pageControls + player;
 				return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html><head><meta charset="utf-8">
-				<script src="/gyos-dist/gyos.csp.auto.min.js"></script></head><body g-boost g-outlet g-snapshot>
-				<button id="play" onclick="document.querySelector('audio').play()">Play</button>
-				<div g-persist="player"><audio id="audio" loop src="/persist-media/sound.wav"></audio></div>
-				${path.endsWith('/next') ? '<script src="/persist-media/slow.js"></script>' : ''}</body></html>` });
+					<script src="/gyos-dist/gyos.csp.auto.min.js"></script></head><body g-boost ${outlet}>${content}</body></html>` });
 			});
 			await page.goto('/persist-media/start');
 			await page.locator('#play').click();
@@ -47,9 +54,13 @@ for (const mode of ['inner', 'replace', 'morph']) {
 			await page.evaluate(({ mode }) => {
 				const w = window as any;
 				w.originalAudio = document.querySelector('audio'); w.pauses = 0;
+				if (mode === 'page-outlet') {
+					w.originalSeek = document.querySelector('#seek');
+					w.originalSeek.focus({ preventScroll: true });
+				}
 				w.originalAudio.addEventListener('pause', () => w.pauses++);
 				w.navigationAbort = new AbortController();
-				w.Gyos.navigate('/persist-media/next', { swap: mode, signal: w.navigationAbort.signal }).then((result: any) => { w.navigationResult = result; });
+				w.Gyos.navigate('/persist-media/next', { swap: mode === 'page-outlet' ? 'inner' : mode, signal: w.navigationAbort.signal }).then((result: any) => { w.navigationResult = result; });
 			}, { mode });
 			await pending;
 			try {
@@ -64,12 +75,18 @@ for (const mode of ['inner', 'replace', 'morph']) {
 				const w = window as any;
 				return { same: document.querySelector('audio') === w.originalAudio, paused: w.originalAudio.paused, pauses: w.pauses };
 			})).toEqual({ same: true, paused: false, pauses: 0 });
+			if (mode === 'page-outlet') {
+				await expect(page.locator('#seek')).toBeFocused();
+				expect(await page.locator('#seek').evaluate(node => node === (window as any).originalSeek)).toBe(true);
+				await expect(page.locator('#toast')).toBeHidden();
+			}
 			if (!interrupted) {
 				await page.goBack(); await expect(page).toHaveURL(/\/persist-media\/start$/);
 				await expect.poll(() => page.evaluate(() => document.querySelector('audio') === (window as any).originalAudio)).toBe(true);
 				await page.goForward(); await expect(page).toHaveURL(/\/persist-media\/next$/);
 				await expect.poll(() => page.evaluate(() => document.querySelector('audio') === (window as any).originalAudio)).toBe(true);
 				expect(await page.locator('audio').evaluate((a: HTMLAudioElement) => a.paused)).toBe(false);
+				if (mode === 'page-outlet') await expect(page.locator('#seek')).toBeFocused();
 			}
 			expect(errors).toEqual([]);
 		});

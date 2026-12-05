@@ -11,7 +11,7 @@ import { ProgressBar } from '../../utils/progress-bar';
 import { showTargetSpinner, hideTargetSpinner } from '../../utils/target-spinner';
 import { log } from '../../utils/helpers';
 import { cacheInitialPageScripts } from './script';
-import { detachPersist, mergePersistIntoLive } from './persist';
+import { detachPersist, mergePersistIntoLive, trackPersistedFocus } from './persist';
 import { performSwap } from './swap';
 import { handleScroll, saveScrollPosition } from './scroll';
 import { diffNodes, rememberResourceUrls } from './diff-nodes';
@@ -174,6 +174,7 @@ interface NavigationTransaction {
 	controller: AbortController;
 	interval: ReturnType<typeof setInterval> | null;
 	spinner: HTMLElement | null;
+	persistedFocus: ReturnType<typeof trackPersistedFocus>;
 	committing: boolean;
 	done: Promise<void>;
 	resolveDone: () => void;
@@ -659,6 +660,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		controller: new AbortController(),
 		interval: null,
 		spinner: null,
+		persistedFocus: null,
 		committing: false,
 		done,
 		resolveDone
@@ -898,6 +900,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			};
 
 			if (destructiveSwap) {
+				transaction.persistedFocus = trackPersistedFocus(target!);
 				detachPersist(target!);
 				cleanupTarget(target!);
 			}
@@ -1034,6 +1037,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		if (opts.popstate && opts.historyEntryId) {
 			currentHistoryEntryId = opts.historyEntryId;
 		}
+		if (context.committed && isActiveNavigation(transaction)) transaction.persistedFocus?.restore(target!);
 	} catch (error) {
 		// Check if navigation was cancelled
 		if ((error as Error).name === 'AbortError') {
@@ -1046,6 +1050,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			fallback(opts.url, true);
 		}
 	} finally {
+		transaction.persistedFocus?.stop();
 		if (transaction.controller.signal.aborted) context.outcome = 'aborted';
 		context.outcome ??= 'aborted';
 		if (transaction.interval) clearInterval(transaction.interval);

@@ -46,6 +46,32 @@ function ensureParkingIsConnected(): void {
 	}
 }
 
+export function trackPersistedFocus(root: HTMLElement) {
+	const focused = document.activeElement;
+	if (!(focused instanceof HTMLElement) || focused === document.body || focused === document.documentElement
+		|| focused instanceof HTMLIFrameElement || focused.shadowRoot?.activeElement) return null;
+	const island = focused.closest('[g-persist]');
+	if (!island || !root.contains(island) || persistParking?.contains(focused)) return null;
+
+	// A destination script can focus a control and then blur it before the swap ends.
+	let focusMoved = false;
+	const onFocus = (event: FocusEvent) => {
+		if (event.target !== focused) focusMoved = true;
+	};
+	document.addEventListener('focusin', onFocus, true);
+	return {
+		restore(committedRoot: HTMLElement) {
+			if (focusMoved || document.activeElement !== document.body || !focused.isConnected
+				|| !committedRoot.contains(focused) || !island.contains(focused) || persistParking?.contains(focused)
+				|| focused.matches(':disabled') || focused.closest('[hidden], [inert]')) return;
+			focused.focus({ preventScroll: true });
+		},
+		stop() {
+			document.removeEventListener('focusin', onFocus, true);
+		}
+	};
+}
+
 export function detachPersist(root: ParentNode = document): void {
 	if (!persistParking) return;
 	ensureParkingIsConnected();
