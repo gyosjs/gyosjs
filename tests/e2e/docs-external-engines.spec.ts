@@ -13,6 +13,8 @@ for (const build of ['standard', 'csp']) {
 		const errors: string[] = [];
 		page.on('pageerror', error => errors.push(error.message));
 		await page.clock.install();
+		// Advance animation frames only when the test calls runFor.
+		await page.clock.pauseAt(new Date(Date.now() + 60_000));
 		await page.setContent('<!doctype html><html><body></body></html>');
 		await page.addScriptTag({ path: `dist/gyos.${build === 'csp' ? 'csp.' : ''}auto.min.js` });
 		await page.evaluate(markup => {
