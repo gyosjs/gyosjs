@@ -140,8 +140,7 @@ interface Snapshot {
 }
 
 const snapshots = new Map<string, Snapshot>();
-const preloadCache = new Map<string, Promise<Response>>();
-const preloadControllers = new Map<string, AbortController>();
+const preloadCache = new Map<string, { request: Promise<Response>; controller: AbortController }>();
 const scrollPositions = new Map<string, { x: number; y: number }>();
 const historyFragments = new Map<string, Map<string, HTMLElement>>();
 let routerStarted = false;
@@ -506,6 +505,16 @@ function buildRequest(opts: NavigateOptions): { finalUrl: string; init: RequestI
 	return { finalUrl: url.toString(), init };
 }
 
+function discardPreload(key: string): void {
+	const entry = preloadCache.get(key);
+	preloadCache.delete(key);
+	entry?.controller.abort();
+}
+
+function clearPreloads(): void {
+	for (const key of preloadCache.keys()) discardPreload(key);
+}
+
 function preload(url: string): void {
 	const cacheKey = canonicalUrl(url, true);
 	if (preloadCache.has(cacheKey)) return;
@@ -520,11 +529,10 @@ function preload(url: string): void {
 		signal: controller.signal,
 		mode: 'same-origin'
 	});
-	preloadCache.set(cacheKey, request);
-	preloadControllers.set(cacheKey, controller);
+	const entry = { request, controller };
+	preloadCache.set(cacheKey, entry);
 	request.catch(() => {
-		preloadCache.delete(cacheKey);
-		preloadControllers.delete(cacheKey);
+		if (preloadCache.get(cacheKey) === entry) preloadCache.delete(cacheKey);
 	});
 }
 
@@ -715,27 +723,27 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		} else {
 			// Check preload cache if GET
 			const preloadKey = canonicalUrl(finalUrl, true);
-			if (opts.fresh) {
-				preloadControllers.get(preloadKey)?.abort();
-				preloadControllers.delete(preloadKey);
-				preloadCache.delete(preloadKey);
-			}
-			if (!opts.fresh && opts.method.toUpperCase() === 'GET' && preloadCache.has(preloadKey)) {
+			if (opts.fresh) discardPreload(preloadKey);
+			const entry = init.method === 'GET' ? preloadCache.get(preloadKey) : undefined;
+			if (entry) {
 				log('[GyosRouter] using preload cache for', finalUrl);
+				const signal = transaction.controller.signal;
+				const discard = () => {
+					if (preloadCache.get(preloadKey) === entry) discardPreload(preloadKey);
+				};
+				signal.addEventListener('abort', discard, { once: true });
 				try {
-					response = await waitForNavigation(preloadCache.get(preloadKey)!, transaction.controller.signal);
+					response = await waitForNavigation(entry.request, signal);
 				} catch (error) {
-					preloadCache.delete(preloadKey);
-					preloadControllers.get(preloadKey)?.abort();
-					preloadControllers.delete(preloadKey);
 					if ((error as Error).name === 'AbortError') throw error;
 					assertActiveNavigation(transaction);
 					context.outcome = 'network-error';
 					fallback(finalUrl, true);
 					return;
+				} finally {
+					signal.removeEventListener('abort', discard);
+					if (preloadCache.get(preloadKey) === entry) preloadCache.delete(preloadKey);
 				}
-				preloadCache.delete(preloadKey); // consume cache
-				preloadControllers.delete(preloadKey);
 			} else {
 				try {
 					// Update progress to rand 20 - 30%
@@ -745,6 +753,8 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 
 					response = await fetch(finalUrl, init);
 					assertActiveNavigation(transaction);
+					// A successful write can change HTML at any URL, including after a redirect.
+					if (response.ok && init.method !== 'GET') clearPreloads();
 					// Update progress to rand 70 - 80% after fetch
 					progressBar?.setProgress(Math.random() * 10 + 70);
 					if (transaction.interval) clearInterval(transaction.interval);
@@ -890,6 +900,15 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			// The global outlet is also the incoming layout root. Keep its node for
 			// inner swaps, but update attributes such as g-scope and layout classes.
 			try {
+				if (syncDocumentAttributes && !document.querySelector('base[href]')) {
+					document.head.querySelectorAll('base[target]').forEach(base => base.remove());
+					const baseTarget = doc.head.querySelector('base[target]')?.getAttribute('target');
+					if (baseTarget != null) {
+						const base = document.createElement('base');
+						base.target = baseTarget;
+						document.head.prepend(base);
+					}
+				}
 					target = await performSwap(target!, src, swapMode, {
 					syncRootAttributes: isFullOutletNavigation,
 					signal: transaction.controller.signal,
@@ -1006,9 +1025,28 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 	}
 }
 
-function shouldBoost(el: Element): boolean {
-	if (el.closest('[g-no-boost]')) return false;
-	return el.hasAttribute('g-boost') || hasGlobalBoost();
+function eligibleAnchorUrl(link: Element): URL | null {
+	if (!(link instanceof HTMLAnchorElement) || !link.getAttribute('href')
+		|| link.hasAttribute('download') || link.closest('[g-no-boost]')) return null;
+	const target = link.getAttribute('target') ?? document.querySelector('base[target]')?.getAttribute('target');
+	if (target && target.toLowerCase() !== '_self') return null;
+
+	let url: URL;
+	try { url = new URL(link.href); }
+	catch { return null; }
+	if (!['http:', 'https:'].includes(url.protocol) || url.origin !== location.origin
+		|| url.username || url.password) return null;
+	// URL.hash is empty for both an absent fragment and a trailing "#".
+	if (url.href.includes('#') && canonicalUrl(url.href) === canonicalUrl(location.href)) return null;
+	// A page visit would need to remove the outgoing base before inserting
+	// relative resources. Let the browser switch documents and enforce base-uri.
+	if (document.querySelector('base[href]') && !link.hasAttribute('g-current-head')
+		&& !['append', 'prepend'].includes(link.getAttribute('g-swap')?.toLowerCase() || '')) {
+		try {
+			if (resolveTarget(link) === findGlobalOutlet()) return null;
+		} catch { return null; }
+	}
+	return url;
 }
 
 function onClickRouter(element: Element) : void {
@@ -1064,18 +1102,9 @@ function onClick(event: MouseEvent): void {
 	}
 
 	const link = target.closest('a');
-	if (!link) return;
-	const href = link.getAttribute('href');
-	if (!href) return;
-
-	const url = new URL(href, window.location.href);
-	if (url.origin !== window.location.origin) return;
-	if (url.hash && canonicalUrl(url.href) === canonicalUrl(window.location.href)) return;
-	if (link.closest('[g-no-boost]')) return;
-	if (link.hasAttribute('download')) return;
-	if (link.getAttribute('target') && link.getAttribute('target') !== '_self') return;
-
-	if (!shouldBoost(link)) return;
+	if (!link || !(link.hasAttribute('g-boost') || hasGlobalBoost())) return;
+	const url = eligibleAnchorUrl(link);
+	if (!url) return;
 
 	event.preventDefault();
 	// The default changeState is true, as this is commonly used for: navigation, etc.
@@ -1089,13 +1118,8 @@ function onMouseOverCapture(event: MouseEvent): void {
 	const link = target.closest('a[g-preload]');
 	if (!link) return;
 
-	const href = link.getAttribute('href');
-	if (!href) return;
-
-	const url = new URL(href, window.location.href);
-	if (url.origin !== window.location.origin) return;
-
-	preload(url.toString());
+	const url = eligibleAnchorUrl(link);
+	if (url) preload(url.href);
 }
 
 function onSubmit(event: Event): void {
@@ -1185,9 +1209,7 @@ function resetRouterState(): void {
 	progressBar = null;
 	progressBarEnabled = true;
 	snapshots.clear();
-	preloadControllers.forEach(controller => controller.abort());
-	preloadControllers.clear();
-	preloadCache.clear();
+	clearPreloads();
 	scrollPositions.clear();
 	historyFragments.clear();
 	currentUrl = canonicalUrl(window.location.href, true);

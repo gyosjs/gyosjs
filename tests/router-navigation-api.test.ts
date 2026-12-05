@@ -31,7 +31,7 @@ describe('public GET navigation', () => {
 		expect(location.pathname).toBe('/replacement'); expect(history.length).toBe(length);
 	});
 	it('refreshes using a fresh request without changing URL or scrolling', async () => {
-		__routerTest.preloadCache.set(location.href, Promise.resolve(response('Stale')));
+		__routerTest.preloadCache.set(location.href, { request: Promise.resolve(response('Stale')), controller: new AbortController() });
 		const length = history.length;
 		await refresh();
 		expect(fetch).toHaveBeenCalledTimes(1);

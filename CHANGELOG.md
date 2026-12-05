@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-05
+
+### Fixed
+
+- Discard earlier hover preloads after successful boosted writes, including redirect-after-POST, so a subsequent visit can fetch updated HTML.
+- Resolve ordinary boosted links and hover preloads against the active document base. Honor inherited browsing targets and link-level overrides. Downloads, same-page fragments and links inside `g-no-boost` skip hover preloading.
+- Use native navigation for ordinary page links leaving a document with `<base href>`. Partial targets, additive swaps and links explicitly retaining the head can still boost. Full-document swaps from pages with only a base target adopt the destination's default target.
+
+### Security
+
+- Update the development dependencies `ws` and Terser to versions that address their GitHub security advisories.
+
 ## [0.5.6] - 2026-11-15
 
 ### Performance
@@ -258,7 +270,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - This is an experimental `0.x` release. Router, morphing, expression evaluation, and browser edge cases should be evaluated against an application's requirements before production adoption.
 
-[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.5.6...HEAD
+[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.5.7...HEAD
+[0.5.7]: https://github.com/gyosjs/gyosjs/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/gyosjs/gyosjs/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/gyosjs/gyosjs/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/gyosjs/gyosjs/compare/v0.5.3...v0.5.4

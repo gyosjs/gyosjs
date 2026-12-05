@@ -1,6 +1,6 @@
 {
   "name": "gyosjs",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "type": "module",
   "description": "Reactive HTML for server-rendered websites, with signals, template directives, and MPA boost navigation",
   "engines": {
@@ -50,7 +50,7 @@
   "overrides": {
     "form-data": "4.0.6",
     "postcss": "8.5.25",
-    "ws": "8.21.2"
+    "ws": "8.23.0"
   },
   "scripts": {
     "dev": "vite",
@@ -108,7 +108,7 @@
     "acorn": "^8.18.0",
     "jsdom": "^24.0.0",
     "rollup": "^4.62.4",
-    "terser": "^5.49.0",
+    "terser": "^5.51.3",
     "tslib": "^2.8.1",
     "typescript": "^5.3.3",
     "vite": "^6.4.6",
