@@ -140,8 +140,7 @@ interface Snapshot {
 }
 
 const snapshots = new Map<string, Snapshot>();
-const preloadCache = new Map<string, Promise<Response>>();
-const preloadControllers = new Map<string, AbortController>();
+const preloadCache = new Map<string, { request: Promise<Response>; controller: AbortController }>();
 const scrollPositions = new Map<string, { x: number; y: number }>();
 const historyFragments = new Map<string, Map<string, HTMLElement>>();
 let routerStarted = false;
@@ -506,6 +505,16 @@ function buildRequest(opts: NavigateOptions): { finalUrl: string; init: RequestI
 	return { finalUrl: url.toString(), init };
 }
 
+function discardPreload(key: string): void {
+	const entry = preloadCache.get(key);
+	preloadCache.delete(key);
+	entry?.controller.abort();
+}
+
+function clearPreloads(): void {
+	for (const key of preloadCache.keys()) discardPreload(key);
+}
+
 function preload(url: string): void {
 	const cacheKey = canonicalUrl(url, true);
 	if (preloadCache.has(cacheKey)) return;
@@ -520,11 +529,10 @@ function preload(url: string): void {
 		signal: controller.signal,
 		mode: 'same-origin'
 	});
-	preloadCache.set(cacheKey, request);
-	preloadControllers.set(cacheKey, controller);
+	const entry = { request, controller };
+	preloadCache.set(cacheKey, entry);
 	request.catch(() => {
-		preloadCache.delete(cacheKey);
-		preloadControllers.delete(cacheKey);
+		if (preloadCache.get(cacheKey) === entry) preloadCache.delete(cacheKey);
 	});
 }
 
@@ -715,27 +723,27 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		} else {
 			// Check preload cache if GET
 			const preloadKey = canonicalUrl(finalUrl, true);
-			if (opts.fresh) {
-				preloadControllers.get(preloadKey)?.abort();
-				preloadControllers.delete(preloadKey);
-				preloadCache.delete(preloadKey);
-			}
-			if (!opts.fresh && opts.method.toUpperCase() === 'GET' && preloadCache.has(preloadKey)) {
+			if (opts.fresh) discardPreload(preloadKey);
+			const entry = init.method === 'GET' ? preloadCache.get(preloadKey) : undefined;
+			if (entry) {
 				log('[GyosRouter] using preload cache for', finalUrl);
+				const signal = transaction.controller.signal;
+				const discard = () => {
+					if (preloadCache.get(preloadKey) === entry) discardPreload(preloadKey);
+				};
+				signal.addEventListener('abort', discard, { once: true });
 				try {
-					response = await waitForNavigation(preloadCache.get(preloadKey)!, transaction.controller.signal);
+					response = await waitForNavigation(entry.request, signal);
 				} catch (error) {
-					preloadCache.delete(preloadKey);
-					preloadControllers.get(preloadKey)?.abort();
-					preloadControllers.delete(preloadKey);
 					if ((error as Error).name === 'AbortError') throw error;
 					assertActiveNavigation(transaction);
 					context.outcome = 'network-error';
 					fallback(finalUrl, true);
 					return;
+				} finally {
+					signal.removeEventListener('abort', discard);
+					if (preloadCache.get(preloadKey) === entry) preloadCache.delete(preloadKey);
 				}
-				preloadCache.delete(preloadKey); // consume cache
-				preloadControllers.delete(preloadKey);
 			} else {
 				try {
 					// Update progress to rand 20 - 30%
@@ -745,6 +753,8 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 
 					response = await fetch(finalUrl, init);
 					assertActiveNavigation(transaction);
+					// A successful write can change HTML at any URL, including after a redirect.
+					if (response.ok && init.method !== 'GET') clearPreloads();
 					// Update progress to rand 70 - 80% after fetch
 					progressBar?.setProgress(Math.random() * 10 + 70);
 					if (transaction.interval) clearInterval(transaction.interval);
@@ -1199,9 +1209,7 @@ function resetRouterState(): void {
 	progressBar = null;
 	progressBarEnabled = true;
 	snapshots.clear();
-	preloadControllers.forEach(controller => controller.abort());
-	preloadControllers.clear();
-	preloadCache.clear();
+	clearPreloads();
 	scrollPositions.clear();
 	historyFragments.clear();
 	currentUrl = canonicalUrl(window.location.href, true);

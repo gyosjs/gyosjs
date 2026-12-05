@@ -31,6 +31,41 @@ async function registerHooks(page: Page) {
 	});
 }
 
+test('visits fresh inventory HTML after hover and a redirected stocktake POST', async ({ page }) => {
+	let stock = 0;
+	const reads: number[] = [];
+	let saves = 0;
+	await page.route('**/preload-inventory/**', async route => {
+		const path = new URL(route.request().url()).pathname;
+		if (route.request().method() === 'POST') {
+			stock = 1;
+			saves++;
+			return route.fulfill({ status: 303, headers: { Location: '/preload-inventory/saved' } });
+		}
+		const list = path.endsWith('/products');
+		if (list) reads.push(stock);
+		const content = list ? `<p>${stock} in stock</p>` : `
+			<a href="/preload-inventory/products" g-preload>Products</a>
+			<form action="/preload-inventory/save" method="post"><button>Save</button></form>
+			${path.endsWith('/saved') ? '<p>Stocktake saved</p>' : ''}`;
+		return route.fulfill({ contentType: 'text/html', headers: headers('app'), body: html(content, 'app') });
+	});
+	await page.goto('/preload-inventory/start');
+	await registerHooks(page);
+	const products = page.getByRole('link', { name: 'Products' });
+	await Promise.all([
+		page.waitForResponse(r => r.url().endsWith('/products')).then(r => r.finished()),
+		products.hover()
+	]);
+	await page.mouse.move(0, 0);
+	await page.getByRole('button', { name: 'Save' }).press('Enter');
+	await expect(page.getByText('Stocktake saved')).toBeVisible();
+	await products.press('Enter');
+	await expect(page.getByText('1 in stock')).toBeVisible();
+	expect(reads).toEqual([0, 1]);
+	expect(saves).toBe(1);
+});
+
 for (const runtime of ['standard', 'csp']) {
 	test(`resolves ordinary links, hover preload and native tabs with a document base (${runtime})`, async ({ page, context }) => {
 		const requests: string[] = [];

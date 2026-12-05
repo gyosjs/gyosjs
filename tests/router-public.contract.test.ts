@@ -383,6 +383,63 @@ describe('Router documented public contracts', () => {
 		expect(__routerTest.preloadCache.size).toBe(0);
 	});
 
+	it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('fetches fresh HTML after a successful boosted %s', async method => {
+		document.body.innerHTML = '<a g-boost g-preload href="/products">Products</a><main g-outlet>Stocktake</main>';
+		const link = document.querySelector('a')!;
+		const saved = await response('<main g-outlet>Saved</main>', '/stocktake');
+		global.fetch = vi.fn()
+			.mockResolvedValueOnce(await response('<main g-outlet>0 units</main>', '/products'))
+			.mockResolvedValueOnce({ ...saved, redirected: method === 'POST' })
+			.mockResolvedValueOnce(await response('<main g-outlet>1 unit</main>', '/products'));
+		startRouter();
+		link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+		await __routerTest.navigate({ url: '/stocktake', method });
+		click(link);
+		await vi.waitFor(() => expect(document.querySelector('main')!.textContent).toBe('1 unit'));
+		expect(global.fetch).toHaveBeenCalledTimes(3);
+	});
+
+	it.each(['resolve', 'reject'])('ignores late preload %s after a save and another hover for the same URL', async completion => {
+		document.body.innerHTML = '<a g-boost g-preload href="/products">Products</a><main g-outlet>Stocktake</main>';
+		const link = document.querySelector('a')!;
+		const hover = () => link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+		const old = await response('<main g-outlet>Old</main>', '/products');
+		let settle!: () => void;
+		const pending = new Promise<Response>((resolve, reject) => {
+			settle = () => completion === 'resolve' ? resolve(old) : reject(new DOMException('Aborted', 'AbortError'));
+		});
+		const fetch = vi.fn<typeof global.fetch>()
+			.mockReturnValueOnce(pending)
+			.mockResolvedValueOnce(await response('<main g-outlet>Saved</main>', '/stocktake'))
+			.mockResolvedValueOnce(await response('<main g-outlet>New</main>', '/products'));
+		global.fetch = fetch;
+		startRouter();
+		hover();
+		await __routerTest.navigate({ url: '/stocktake', method: 'POST' });
+		expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
+		hover();
+		settle();
+		await pending.catch(() => {});
+		click(link);
+		await vi.waitFor(() => expect(document.querySelector('main')!.textContent).toBe('New'));
+		expect(fetch).toHaveBeenCalledTimes(3);
+	});
+
+	it('retains a valid preload when a boosted form renders a validation error', async () => {
+		document.body.innerHTML = '<a g-boost g-preload href="/products">Products</a><form g-boost-errors="422"></form><main g-outlet></main>';
+		const link = document.querySelector('a')!;
+		global.fetch = vi.fn()
+			.mockResolvedValueOnce(await response('<main g-outlet>List</main>', '/products'))
+			.mockResolvedValueOnce({ ...await response('<main g-outlet>Invalid</main>', '/save'), status: 422, ok: false });
+		startRouter();
+		link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+		await __routerTest.navigate({ url: '/save', method: 'POST', trigger: document.querySelector('form') });
+		expect(document.querySelector('main')!.textContent).toBe('Invalid');
+		click(link);
+		await vi.waitFor(() => expect(document.querySelector('main')!.textContent).toBe('List'));
+		expect(global.fetch).toHaveBeenCalledTimes(2);
+	});
+
 	it('restores a hash-normalized snapshot without fetching and strips once-only script bodies', async () => {
 		document.body.innerHTML = '<div id="app" g-outlet>current</div>';
 		__routerTest.saveSnapshot(absoluteUrl('/cached#old'), `

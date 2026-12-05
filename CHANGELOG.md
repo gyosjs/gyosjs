@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Discard earlier hover preloads after successful boosted writes, including redirect-after-POST, so a subsequent visit can fetch updated HTML.
 - Resolve ordinary boosted links and hover preloads against the active document base. Honor inherited browsing targets and link-level overrides. Downloads, same-page fragments and links inside `g-no-boost` skip hover preloading.
 - Use native navigation for ordinary page links leaving a document with `<base href>`. Partial targets, additive swaps and links explicitly retaining the head can still boost. Full-document swaps from pages with only a base target adopt the destination's default target.
 

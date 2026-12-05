@@ -591,7 +591,7 @@ describe('router', () => {
 		const pendingPreload = new Promise<Response>(resolve => {
 			resolvePreload = resolve;
 		});
-		__routerTest.preloadCache.set('http://localhost:3000/slow', pendingPreload);
+		__routerTest.preloadCache.set('http://localhost:3000/slow', { request: pendingPreload, controller: new AbortController() });
 		global.fetch = vi.fn(() => buildResponse(
 			'<div id="out" g-outlet>fast</div>',
 			'http://localhost:3000/fast'
