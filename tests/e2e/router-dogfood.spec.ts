@@ -66,6 +66,54 @@ test('visits fresh inventory HTML after hover and a successful stocktake POST', 
 	expect(saves).toBe(1);
 });
 
+for (const swap of ['full', 'partial']) {
+	test(`consumes one preload while the pointer stays over a ${swap} swap`, async ({ page }) => {
+		const gets: string[] = [];
+		const products = '/hover-preload/products';
+		const partial = swap === 'partial' ? 'g-target="#panel" g-current-state' : '';
+		await page.route('**/hover-preload/**', route => {
+			const { pathname, search } = new URL(route.request().url());
+			if (pathname === products) gets.push(search);
+			const label = pathname === products ? 'Updated' : 'Initial';
+			const panel = `<div id="panel">${label}</div>`;
+			const content = swap === 'partial' && pathname === products
+				? panel : `<a href="${products}" g-preload ${partial}><span>Products</span></a>${panel}`;
+			return route.fulfill({ contentType: 'text/html', headers: headers('app'), body: html(content, 'app') });
+		});
+
+		await page.goto('/hover-preload/start');
+		await registerHooks(page);
+		const link = page.getByRole('link', { name: 'Products' });
+		const hit = link.locator('span');
+		await page.evaluate(() => {
+			document.addEventListener('mousemove', event => {
+				(window as any).__hoverPoint = { clientX: event.clientX, clientY: event.clientY };
+			});
+		});
+		await Promise.all([page.waitForResponse(r => r.url().endsWith(products)), hit.hover()]);
+		await hit.click();
+		await expect(page.locator('#panel')).toHaveText('Updated');
+		await expect.poll(() => page.evaluate(() => (window as any).__after)).toBe(1);
+
+		// Make the stationary hit-test notification explicit on engines that don't send it.
+		const notifyStationaryHover = () => hit.evaluate(node => {
+			node.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, ...(window as any).__hoverPoint }));
+		});
+		await notifyStationaryHover();
+		await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+		expect(gets).toEqual(['']);
+
+		await page.mouse.move(50, 250);
+		await Promise.all([page.waitForResponse(r => r.url().endsWith(products)), hit.hover()]);
+		expect(gets).toEqual(['', '']);
+		await hit.click();
+		await expect.poll(() => page.evaluate(() => (window as any).__after)).toBe(2);
+		await link.evaluate((element: HTMLAnchorElement) => { element.search = '?page=2'; });
+		await Promise.all([page.waitForResponse(r => r.url().endsWith('?page=2')), notifyStationaryHover()]);
+		expect(gets).toEqual(['', '', '?page=2']);
+	});
+}
+
 for (const runtime of ['standard', 'csp']) {
 	test(`resolves ordinary links, hover preload and native tabs with a document base (${runtime})`, async ({ page, context }) => {
 		const requests: string[] = [];
