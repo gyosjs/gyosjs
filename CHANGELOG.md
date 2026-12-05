@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-06
+
 ### Performance
 
 - Skip unchanged DOM text writes after evaluating template interpolation.
@@ -312,7 +314,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - This is an experimental `0.x` release. Router, morphing, expression evaluation, and browser edge cases should be evaluated against an application's requirements before production adoption.
 
-[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.6.4...HEAD
+[0.6.4]: https://github.com/gyosjs/gyosjs/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/gyosjs/gyosjs/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/gyosjs/gyosjs/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/gyosjs/gyosjs/compare/v0.6.0...v0.6.1
