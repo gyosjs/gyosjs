@@ -157,11 +157,23 @@ interface Snapshot {
 	fullDocument: boolean;
 }
 
+interface BrowserHistoryEntry {
+	key: string;
+	index: number;
+}
+
+interface BrowserNavigation {
+	currentEntry: BrowserHistoryEntry | null;
+	canGoForward: boolean;
+	entries(): BrowserHistoryEntry[];
+}
+
 const snapshots = new Map<string, Snapshot>();
 const preloadCache = new Map<string, { request: Promise<Response>; controller: AbortController }>();
 let preloadHover: { url: string; x: number; y: number; used: boolean } | undefined;
 const scrollPositions = new Map<string, { x: number; y: number }>();
 const historyFragments = new Map<string, Map<string, HTMLElement>>();
+const fragmentEntryIds = new Map<string, string>();
 let routerStarted = false;
 let navigationSequence = 0;
 let historyEntrySequence = 0;
@@ -392,6 +404,28 @@ function setHistoryFragment(entryId: string, neighbourId: string, fragment: HTML
 function getHistoryFragment(entryId: string, neighbourId: string): HTMLElement | undefined {
 	const fragment = historyFragments.get(entryId)?.get(neighbourId);
 	return fragment?.cloneNode(true) as HTMLElement | undefined;
+}
+
+function pruneForwardFragments(browser: BrowserNavigation, previousForward: BrowserHistoryEntry[]): void {
+	if (!previousForward.length) return;
+	const remaining = new Set(browser.entries().map(entry => entry.key));
+	const discarded = new Set<string>();
+	for (const { key } of previousForward) {
+		const id = fragmentEntryIds.get(key);
+		if (id === undefined || remaining.has(key)) continue;
+		fragmentEntryIds.delete(key);
+		discarded.add(id);
+	}
+	if (!discarded.size) return;
+	// App-owned pushes can copy a Gyos entry ID into a different browser entry.
+	for (const id of fragmentEntryIds.values()) discarded.delete(id);
+	for (const id of discarded) historyFragments.delete(id);
+	for (const [id, neighbours] of historyFragments) {
+		for (const neighbour of neighbours.keys()) {
+			if (discarded.has(neighbour)) neighbours.delete(neighbour);
+		}
+		if (!neighbours.size) historyFragments.delete(id);
+	}
 }
 
 function cloneHistoryTarget(target: HTMLElement): HTMLElement | null {
@@ -928,15 +962,27 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 							[nextEntryId]: routerHistoryState
 						}
 					}, '');
+					// Browser entry keys distinguish repeated URLs and app-owned entries.
+					const browser = (window as Window & { navigation?: BrowserNavigation }).navigation;
+					const sourceEntry = browser?.currentEntry;
+					const previousForward = sourceEntry && sourceEntry.index >= 0 && browser?.canGoForward && fragmentEntryIds.size
+						? browser.entries().slice(sourceEntry.index + 1)
+						: [];
 					history.pushState({
 						gyos: true,
 						gyosEntryId: nextEntryId,
 						gyosRoutes: { [currentEntryId]: routerHistoryState }
 					}, '', targetUrl);
+					if (browser) pruneForwardFragments(browser, previousForward);
 
 					// Partial history restores only the changed fragment. Full outlet
 					// navigations continue to use complete page snapshots or refetching.
 					if (outgoingHistoryFragment) {
+						const destinationEntry = browser?.currentEntry;
+						if (sourceEntry && destinationEntry && sourceEntry.key !== destinationEntry.key) {
+							fragmentEntryIds.set(sourceEntry.key, currentEntryId);
+							fragmentEntryIds.set(destinationEntry.key, nextEntryId);
+						}
 						setHistoryFragment(currentEntryId, nextEntryId, outgoingHistoryFragment);
 						historyEdge = { currentEntryId, nextEntryId };
 					}
@@ -1284,6 +1330,7 @@ function resetRouterState(): void {
 	clearPreloads();
 	scrollPositions.clear();
 	historyFragments.clear();
+	fragmentEntryIds.clear();
 	currentUrl = canonicalUrl(window.location.href, true);
 	currentHistoryEntryId = (history.state as GyosHistoryState | null)?.gyosEntryId || null;
 	beforeNavigate.length = 0;

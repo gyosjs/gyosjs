@@ -26,6 +26,14 @@ Chromium exposed 49 entries through DevTools after 150 visits in every run. Afte
 
 The static partial case still held 24.30–24.40 MiB of extra embedder heap after branching. Ordinary full-outlet navigation retained scroll metadata and refetched HTML on Back. For an eviction experiment, the first target is the cached DOM for static partials. Track recent adjacent Back/Forward hits, scroll restoration and the server fallback when a fragment is absent. Include branch changes, repeated URLs and existing persisted-island tests before changing cache policy.
 
+## Pruning fragments from the discarded forward branch
+
+After a successful Gyos push, the candidate checks which previous forward entry keys disappeared from the browser's Navigation API. It removes cached fragments in both directions for the discarded entries it can identify. Browser entry keys distinguish two visits to the same URL. Browsers with no Navigation API continue to use the existing fragment cache. [Navigation API](https://developer.mozilla.org/en-US/docs/Web/API/Navigation_API)
+
+The same 12-session benchmark was repeated on the same fixture. The published bundle showed 267,877 extra nodes and 24.37–24.43 MiB of extra embedder heap after the branch. The instrumented candidate showed 232,397 extra nodes and 21.17–21.19 MiB. That corresponds to 35,480 fewer retained nodes and about 3.2 MiB less embedder heap in this fixture. Both candidate runs kept 262 of the original 302 directional fragments, with zero tied to the discarded branch. Before the branch, both builds had 266,100 extra nodes at the 150-visit checkpoint.
+
+The benchmark now also traverses the new branch after recording its heap. Partial mode restores the same page and the two scroll positions at 530 and 780 pixels with zero GETs in both directions. A browser regression covers reusing the discarded URL with updated server HTML, then traversing the remaining branch.
+
 ## Measurement
 
 Each mode runs in two fresh browser contexts against the official `0.6.2` bundle. Two more runs per mode use a diagnostic build of the same source to count router map entries. The diagnostic code reads sizes and counts at checkpoints after the memory counters have been recorded. The harness disables view transitions, lets two animation frames pass and requests two garbage collections at each checkpoint.

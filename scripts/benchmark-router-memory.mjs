@@ -194,6 +194,7 @@ async function measure(browser, mode, bundle, round) {
 			discard.discardedUrls.push(route(index));
 			discard.discardedEntries.push(entries.get(index));
 		}
+		await page.evaluate(() => window.scrollTo(0, 530));
 		await navigate(visits + 1);
 		await checkpoint('after-branch');
 		const branched = await cdp.send('Page.getNavigationHistory');
@@ -202,10 +203,17 @@ async function measure(browser, mode, bundle, round) {
 		assert(backGets.every(count => count === expectedGets));
 		assert.equal(forwardGets, expectedGets);
 		assert.equal(revisitGets, expectedGets);
+		await page.evaluate(() => window.scrollTo(0, 780));
+		const branchBackGets = await hop('back', branchAt);
+		assert.equal(await page.evaluate(() => window.scrollY), 530);
+		const branchForwardGets = await hop('forward', visits + 1);
+		assert.equal(await page.evaluate(() => window.scrollY), 780);
+		assert.equal(branchBackGets, expectedGets);
+		assert.equal(branchForwardGets, expectedGets);
 		assert.deepEqual(errors, []);
 		return {
 			mode, bundle, round, version: settings.version, responseBytes: session.responseBytes,
-			backGets, forwardGets, revisitGets, checkpoints,
+			backGets, forwardGets, revisitGets, branchBackGets, branchForwardGets, checkpoints,
 		};
 	} finally {
 		sessions.delete(id);
