@@ -70,7 +70,9 @@ interface NavigateOptions {
 	signal?: AbortSignal;
 	scroll?: boolean;
 	fresh?: boolean;
+	background?: boolean;
 	strictTarget?: boolean;
+	strictSource?: boolean;
 	onEnd?: (context: NavigationContext) => void;
 	historyFragment?: HTMLElement;
 	historyEntryId?: string | null;
@@ -87,7 +89,18 @@ export interface NavigationOptions {
 	signal?: AbortSignal;
 }
 
-async function visit(url: string | URL, options: NavigationOptions, fresh: boolean): Promise<NavigationContext> {
+export interface RefreshOptions extends NavigationOptions {
+	/** Skip when another router transaction is in progress. */
+	background?: boolean;
+	/** Require the target selector in a complete HTML response. Fragments may omit it. */
+	strictSource?: boolean;
+}
+
+async function visit(
+	url: string | URL,
+	options: NavigationOptions,
+	refreshPolicy?: Pick<NavigateOptions, 'fresh' | 'background' | 'strictSource'>
+): Promise<NavigationContext> {
 	const destination = new URL(url, document.baseURI);
 	if (!['http:', 'https:'].includes(destination.protocol) || destination.origin !== location.origin || destination.username || destination.password) {
 		throw new TypeError('Gyos.navigate requires a same-origin HTTP(S) URL without credentials.');
@@ -104,7 +117,7 @@ async function visit(url: string | URL, options: NavigationOptions, fresh: boole
 		url: destination.href, method: 'GET',
 		changeState: options.history !== 'none', replace: options.history === 'replace',
 		targetSelector: options.target, strictTarget: options.target !== undefined, swapMode: options.swap,
-		currentHead: options.currentHead, scroll: options.scroll, signal: options.signal, fresh,
+		currentHead: options.currentHead, scroll: options.scroll, signal: options.signal, ...refreshPolicy,
 		onEnd: context => { result = context; }
 	});
 	return result;
@@ -112,12 +125,17 @@ async function visit(url: string | URL, options: NavigationOptions, fresh: boole
 
 /** Navigate through the boost pipeline. Resolves after navigation-end hooks. */
 export function navigate(url: string | URL, options: NavigationOptions = {}): Promise<NavigationContext> {
-	return visit(url, options, false);
+	return visit(url, options);
 }
 
 /** Fetch the current URL again, preserving history and scroll by default. */
-export function refresh(options: NavigationOptions = {}): Promise<NavigationContext> {
-	return visit(location.href, { history: 'none', scroll: false, ...options }, true);
+export function refresh({ background, strictSource, ...options }: RefreshOptions = {}): Promise<NavigationContext> {
+	if (strictSource === true && options.target === undefined) {
+		return Promise.reject(new TypeError('Gyos.refresh with strictSource requires a target selector.'));
+	}
+	return visit(location.href, { history: 'none', scroll: false, ...options }, {
+		fresh: true, background: background === true, strictSource: strictSource === true
+	});
 }
 
 interface RouterHistoryState {
@@ -162,6 +180,7 @@ interface NavigationTransaction {
 }
 
 let activeNavigation: NavigationTransaction | null = null;
+let waitingNavigations = 0;
 
 // Global progress bar instance
 let progressBar: ProgressBar | null = null;
@@ -605,18 +624,27 @@ function fallbackFromBoost(opts: NavigateOptions, url: string, requestSent: bool
 }
 
 async function navigateRequest(opts: NavigateOptions): Promise<void> {
-	const finishUnstarted = () => {
+	const finishUnstarted = (signal = opts.signal!) => {
 		opts.onEnd?.({ from: currentUrl, url: opts.url, method: opts.method,
 			trigger: opts.trigger || null, target: null, form: null, popstate: false,
-			signal: opts.signal!, status: null, committed: false, fallback: false, outcome: 'aborted' });
+			signal, status: null, committed: false, fallback: false, outcome: 'aborted' });
 	};
 	if (opts.signal?.aborted) { finishUnstarted(); return; }
+	if (opts.background && (activeNavigation || waitingNavigations > 0)) {
+		const skipped = new AbortController();
+		skipped.abort();
+		finishUnstarted(skipped.signal);
+		return;
+	}
 	while (activeNavigation) {
 		const previous = activeNavigation;
 		if (previous.committing) {
 			log('[GyosRouter] Waiting for previous DOM commit');
+			// End hooks can request a refresh before this waiter resumes.
+			waitingNavigations++;
 			try { await (opts.signal ? waitForNavigation(previous.done, opts.signal) : previous.done); }
 			catch { finishUnstarted(); return; }
+			finally { waitingNavigations--; }
 			continue;
 		}
 		log('[GyosRouter] Cancelling previous navigation');
@@ -651,16 +679,17 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		? { form: opts.form, url: opts.url, status: null, outcome: null, committed: false, fallback: false }
 		: null;
 	const fallback = (url: string, requestSent: boolean) => {
-		context.fallback = context.method === 'GET' || (!requestSent && !!opts.form);
+		context.fallback = !opts.background && (context.method === 'GET' || (!requestSent && !!opts.form));
 		context.outcome ??= context.fallback ? 'fallback' : 'invalid-response';
-		fallbackFromBoost(opts, url, requestSent);
+		if (!opts.background) fallbackFromBoost(opts, url, requestSent);
 	};
 
+	const navigationProgress = opts.background ? null : progressBar;
 	const hasTargetSpinner = opts.trigger?.hasAttribute('g-router-spin');
 
 	const setRand = () => {
-		if (isActiveNavigation(transaction) && progressBar?.getCurrentProgress()! < 70) {
-			progressBar?.setProgress(progressBar?.getCurrentProgress() + Math.random() * 8);
+		if (isActiveNavigation(transaction) && navigationProgress && navigationProgress.getCurrentProgress() < 70) {
+			navigationProgress.setProgress(navigationProgress.getCurrentProgress() + Math.random() * 8);
 		}
 	};
 
@@ -669,7 +698,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		if (formEvent) document.dispatchEvent(new CustomEvent('gyos:form-start', { detail: { ...formEvent } }));
 		runNavigationHooks(beforeNavigate, opts.url, context);
 		assertActiveNavigation(transaction);
-		progressBar?.start();
+		navigationProgress?.start();
 
 		// popstate already points history at the destination entry. Keep the visible
 		// page's position under currentUrl without overwriting that destination state.
@@ -752,16 +781,16 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			} else {
 				try {
 					// Update progress to rand 20 - 30%
-					progressBar?.setProgress(Math.random() * 10 + 20);
+					navigationProgress?.setProgress(Math.random() * 10 + 20);
 
-					transaction.interval = setInterval(setRand, 300);
+					if (navigationProgress) transaction.interval = setInterval(setRand, 300);
 
 					response = await fetch(finalUrl, init);
 					assertActiveNavigation(transaction);
 					// A successful write can change HTML at any URL, including after a redirect.
 					if (response.ok && init.method !== 'GET') clearPreloads();
 					// Update progress to rand 70 - 80% after fetch
-					progressBar?.setProgress(Math.random() * 10 + 70);
+					navigationProgress?.setProgress(Math.random() * 10 + 70);
 					if (transaction.interval) clearInterval(transaction.interval);
 					transaction.interval = null;
 				} catch (error) {
@@ -797,6 +826,13 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		const doc = html
 			? parseNavigationDocument(html)
 			: document.implementation.createHTMLDocument();
+		const matchedSource = opts.strictSource && opts.targetSelector
+			? doc.querySelector(opts.targetSelector)
+			: null;
+		if (opts.strictSource && !(matchedSource instanceof HTMLElement) && isFullDocument(html || '')) {
+			context.outcome = 'invalid-response';
+			return; // A complete response must identify the requested region before any swap or snapshot.
+		}
 		// Detached parsing cannot tell whether the live CSP permits an incoming base.
 		// Let native navigation enforce base-uri instead of authorizing its URLs ourselves.
 		if (doc.querySelector('base[href]') || opts.historyFragment?.querySelector('base[href]')) {
@@ -812,7 +848,9 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 				? snapshots.get(urlWithoutHash)!.fullDocument : isFullDocument(html || ''));
 
 		// Pick source fragment
-		const src = opts.historyFragment || pickSourceFragment(doc, target, targetOutletIndex);
+		const src = opts.historyFragment || (matchedSource instanceof HTMLElement
+			? matchedSource
+			: pickSourceFragment(doc, target, targetOutletIndex));
 		stripInertFallbackContent(src);
 		assertActiveNavigation(transaction);
 
@@ -839,7 +877,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			runNavigationHooks(beforeSwap, targetUrl, context);
 			assertActiveNavigation(transaction);
 			// Update progress to rand 80 - 90% before swap
-			progressBar?.setProgress(Math.random() * 10 + 80);
+			navigationProgress?.setProgress(Math.random() * 10 + 80);
 			const outgoingHistoryFragment = changesState && !opts.replace && !isFullOutletNavigation
 				? cloneHistoryTarget(target!)
 				: null;
@@ -937,7 +975,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 							target = committedTarget;
 							context.target = committedTarget;
 							context.committed = true;
-							progressBar?.reconnect();
+							navigationProgress?.reconnect();
 							committedRoots = roots;
 						}
 					});
@@ -969,7 +1007,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		};
 
 		// Apply view transition if available
-		if ((document as any).startViewTransition) {
+		if (!opts.background && (document as any).startViewTransition) {
 			const transition = (document as any).startViewTransition(() => performUpdate());
 			consumeViewTransitionRejection(transition?.ready);
 			consumeViewTransitionRejection(transition?.finished);
@@ -1014,7 +1052,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		if (transaction.spinner) hideTargetSpinner(transaction.spinner);
 		if (activeNavigation?.id === transaction.id) {
 			activeNavigation = null;
-			progressBar?.complete();
+			navigationProgress?.complete();
 		}
 		opts.signal?.removeEventListener('abort', abort);
 		transaction.resolveDone();

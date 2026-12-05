@@ -98,20 +98,24 @@ try {
 	}, null, 2));
 	await writeFile(path.join(fixture, 'index.html'), '<script type="module" src="/src/main.ts"></script>');
 	await writeFile(path.join(fixture, 'src', 'main.ts'), `
-import Gyos, { signal, startRouter } from 'gyosjs';
+import Gyos, { signal, startRouter, type RefreshOptions } from 'gyosjs';
 import AutoGyos from 'gyosjs/auto';
-import CspGyos from 'gyosjs/csp';
+import CspGyos, { type RefreshOptions as CspRefreshOptions } from 'gyosjs/csp';
 import CspAutoGyos from 'gyosjs/csp/auto';
 import 'gyosjs/styles.css';
 
 const count = signal(1);
+const refreshOptions = { target: '#stock-list', background: true, strictSource: true } satisfies
+  RefreshOptions & CspRefreshOptions;
+const refreshStock = () => [Gyos.refresh(refreshOptions), CspGyos.refresh(refreshOptions)];
 document.body.dataset.packageSmoke = [
   Gyos.version,
   AutoGyos.version,
   CspGyos.version,
   CspAutoGyos.version,
   String(count.value),
-  typeof startRouter
+  typeof startRouter,
+  typeof refreshStock
 ].join(':');
 `);
 

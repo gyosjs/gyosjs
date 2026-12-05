@@ -24,7 +24,7 @@ import {
 } from './core/composables';
 import { applyTransitionStyles, registerTransition, getTransitionConfig } from './core/transition';
 import { onAfterNavigate, onBeforeNavigate, onBeforeSwap, onNavigationEnd, startRouter, navigate, refresh } from './core/router/router';
-export type { BoostFormEventDetail, NavigationContext, NavigationOutcome, NavigationOptions } from './core/router/router';
+export type { BoostFormEventDetail, NavigationContext, NavigationOutcome, NavigationOptions, RefreshOptions } from './core/router/router';
 import { debounce, nextTick, ready, throttle } from './utils/helpers';
 import { disposeEffects as cleanup } from './template/cleanup';
 import { markRaw, shallow } from './core/reactive';

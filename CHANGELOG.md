@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Add the opt-in `background` refresh option so pending visits and form submissions take priority over automatic HTML updates.
+- Add the opt-in `strictSource` refresh option to reject complete HTML responses that lack the requested target, while accepting focused fragments.
+
 ## [0.5.8] - 2026-12-05
 
 ### Fixed

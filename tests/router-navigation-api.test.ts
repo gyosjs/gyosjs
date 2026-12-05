@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { __routerTest, navigate, refresh, onNavigationEnd, onBeforeSwap } from '../src/core/router/router';
+import { __routerTest, navigate, refresh, onBeforeNavigate, onNavigationEnd, onBeforeSwap } from '../src/core/router/router';
 
 const html = (text: string) => `<!doctype html><html><head><title>${text}</title></head><body g-boost><main id="page" g-outlet><aside id="panel">${text}</aside></main></body></html>`;
 const response = (text: string, url = location.href, status = 200) => ({
@@ -39,6 +39,114 @@ describe('public GET navigation', () => {
 		expect(location.pathname).toBe('/start'); expect(history.length).toBe(length);
 		expect(window.scrollTo).not.toHaveBeenCalled();
 	});
+
+	it('skips background refresh while an explicit navigation waits for HTML', async () => {
+		let reply!: (value: Response) => void;
+		vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
+		const start = vi.fn();
+		const end = vi.fn();
+		onBeforeNavigate(start);
+		onNavigationEnd(end);
+
+		const foreground = navigate('/next');
+		const caller = new AbortController();
+		const skipped = await refresh({ target: '#panel', background: true, signal: caller.signal });
+		expect(skipped).toMatchObject({ outcome: 'aborted', committed: false, fallback: false, status: null });
+		expect(skipped.signal.aborted).toBe(true);
+		expect(caller.signal.aborted).toBe(false);
+		expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(false);
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(start).toHaveBeenCalledTimes(1);
+		expect(end).not.toHaveBeenCalled();
+
+		reply(response('Next', `${location.origin}/next`));
+		expect(await foreground).toMatchObject({ outcome: 'success', committed: true });
+		expect(end).toHaveBeenCalledTimes(1);
+	});
+
+	it('aborts a background fetch and gives the next visit ownership', async () => {
+		vi.mocked(fetch).mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+			init!.signal!.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true });
+		}));
+		const background = refresh({ target: '#panel', background: true });
+		const foreground = navigate('/next');
+		expect(await background).toMatchObject({ outcome: 'aborted', committed: false, fallback: false });
+		expect(await foreground).toMatchObject({ outcome: 'success', committed: true });
+		expect(location.pathname).toBe('/next');
+		expect(fetch).toHaveBeenCalledTimes(2);
+	});
+
+	it('reports background HTTP, network and invalid response failures without native navigation', async () => {
+		const dispose = vi.fn();
+		onBeforeSwap(dispose);
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response('Unavailable', location.href, 503))
+			.mockRejectedValueOnce(new TypeError('Network unavailable'))
+			.mockResolvedValueOnce(new Response('{"stock": 11}', { headers: { 'Content-Type': 'application/json' } }));
+
+		for (const outcome of ['http-error', 'network-error', 'invalid-response']) {
+			expect(await refresh({ target: '#panel', background: true })).toMatchObject({
+				outcome, committed: false, fallback: false
+			});
+		}
+		expect(fetch).toHaveBeenCalledTimes(3);
+		expect(dispose).not.toHaveBeenCalled();
+		expect(document.querySelector('#panel')?.textContent).toBe('Original');
+		expect(location.pathname).toBe('/start');
+	});
+
+	it('rejects a redirected document without a source while leaving the live region and snapshot intact', async () => {
+		const panel = document.querySelector('#panel')!;
+		panel.setAttribute('g-snapshot', '');
+		const liveChild = panel.firstChild;
+		const beforeSwap = vi.fn();
+		onBeforeSwap(beforeSwap);
+		const signInUrl = `${location.origin}/sign-in`;
+		__routerTest.saveSnapshot(signInUrl, html('Cached'));
+		const cached = __routerTest.snapshots.get(signInUrl);
+		const loginDoc = '<!-- shell --><!doctype html><title>Sign in</title><main g-outlet><form></form></main>';
+		vi.mocked(fetch).mockResolvedValueOnce({
+			...response('Sign in', signInUrl), redirected: true, text: async () => loginDoc
+		} as Response);
+
+		const result = await refresh({ target: '#panel', strictSource: true, background: true });
+		expect(result).toMatchObject({
+			url: signInUrl, status: 200, outcome: 'invalid-response', committed: false, fallback: false
+		});
+		expect(beforeSwap).not.toHaveBeenCalled();
+		expect(document.querySelector('#panel')).toBe(panel);
+		expect(panel.firstChild).toBe(liveChild);
+		expect(location.pathname).toBe('/start');
+		expect(__routerTest.snapshots.get(signInUrl)).toBe(cached);
+	});
+
+	it('uses the requested CSS selector in full responses and preserves bare fragments', async () => {
+		const panel = document.querySelector('#panel')!;
+		panel.setAttribute('data-region', 'stock');
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(new Response(
+				'<html lang="en"><body><main g-outlet><aside id="panel">Wrong source</aside><aside data-region="stock">Matched source</aside></main></body></html>',
+				{ headers: { 'Content-Type': 'text/html' } }
+			))
+			.mockResolvedValueOnce(new Response('<!-- <html> is mentioned in this comment --><p>Fragment</p>',
+				{ headers: { 'Content-Type': 'text/html' } }
+			));
+
+		expect(await refresh({ target: '[data-region="stock"]', strictSource: true })).toMatchObject({
+			outcome: 'success', committed: true
+		});
+		expect(panel.textContent).toBe('Matched source');
+		expect(await refresh({ target: '#panel', strictSource: true })).toMatchObject({
+			outcome: 'success', committed: true
+		});
+		expect(panel.textContent).toBe('Fragment');
+	});
+
+	it('requires an explicit live selector for strict source matching', async () => {
+		await expect(refresh({ strictSource: true })).rejects.toThrow('target selector');
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
 	it('targets a partial without adopting the full document title', async () => {
 		document.title = 'Original';
 		await navigate('/partial', { target: '#panel', history: 'none', scroll: false });
