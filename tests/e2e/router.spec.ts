@@ -231,6 +231,56 @@ test('partial snapshot history replays each edge into its original target', asyn
 	expect(requests.filter(path => path === '/router/fixtures/partial-c.html')).toHaveLength(1);
 });
 
+test('partial history keeps the new branch when it revisits a discarded URL', async ({ page }) => {
+	const root = '/partial-branch';
+	let reusedVisits = 0;
+	const requests: string[] = [];
+	await page.route(`**${root}/*`, route => {
+		const slug = new URL(route.request().url()).pathname.split('/').at(-1);
+		if (route.request().resourceType() === 'fetch') requests.push(slug!);
+		const label = slug === 'reused' ? `Version ${++reusedVisits}` : slug;
+		return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head>
+			<script src="/gyos-dist/gyos.csp.auto.min.js"></script>
+			<style>body{min-height:2400px}</style></head><body g-boost>
+			<main g-outlet><header id="branch-shell">Stable shell</header>
+				<section id="branch-panel"><h1>${label}</h1></section>
+			</main>
+			</body></html>` });
+	});
+	await page.goto(`${root}/start`);
+	const shell = await page.locator('#branch-shell').elementHandle();
+	const navigate = (path: string) => page.evaluate(async url => {
+		await (window as any).Gyos.navigate(url, { target: '#branch-panel', scroll: false });
+	}, `${root}/${path}`);
+	const scroll = (y: number) => page.evaluate(value => window.scrollTo(0, value), y);
+	const expectPage = async (label: string, y: number) => {
+		await expect(page.locator('h1')).toHaveText(label);
+		await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(y);
+	};
+
+	await scroll(260);
+	await navigate('middle');
+	await scroll(440);
+	await navigate('reused');
+	await expectPage('Version 1', 440);
+	await page.goBack();
+	await expectPage('middle', 440);
+
+	await navigate('reused');
+	await expectPage('Version 2', 440);
+	await scroll(660);
+	await page.goBack();
+	await expectPage('middle', 440);
+	await page.goBack();
+	await expectPage('start', 260);
+	await page.goForward();
+	await expectPage('middle', 440);
+	await page.goForward();
+	await expectPage('Version 2', 660);
+	expect(await shell?.evaluate(node => node === document.getElementById('branch-shell'))).toBe(true);
+	expect(requests).toEqual(['middle', 'reused', 'reused']);
+});
+
 test('same-URL history entries restore their own scroll positions', async ({ page }) => {
 	let requestCount = 0;
 	const fixture = (label: string) => `
