@@ -20,7 +20,24 @@ await Gyos.refresh({ target: '#stock-list' });
 
 Both methods require a `g-boost` layout and same-origin HTTP(S) URLs without embedded credentials. Invalid URLs or missing explicit targets reject before sending a request. They perform GET only. If your app guards unsaved work, check that guard before calling them; these methods do not dispatch link clicks.
 
-The promise resolves with `NavigationContext` after navigation-end hooks, including `outcome`, `status`, `committed` and `fallback`. Aborting a request can leave the current page intact; aborting after a DOM commit still finalizes persisted islands and scopes. Existing GET native fallback behavior applies to network/invalid-response failures, so the browser may leave the document. Hooks remain notifications and are not awaited. `scroll: false` cannot prevent the browser clamping scroll when content becomes shorter. Refresh does not opt into snapshots or replay a previous form submission.
+The promise resolves with `NavigationContext`, including `outcome`, `status`, `committed` and `fallback`. Started requests run navigation-end hooks before resolving. Calls that stop before starting resolve directly. An abort after a DOM commit still finalizes persisted islands and scopes. By default, network and invalid-response failures can trigger native GET navigation. `scroll: false` skips router scrolling, and the browser can still clamp scroll when content becomes shorter. Refresh uses the existing snapshot settings and sends a fresh GET.
+
+### Refresh options
+
+The options below are unreleased. Both are opt-in and belong to `RefreshOptions`, exported by the standard and CSP entries.
+
+| Option | Behavior when enabled |
+| --- | --- |
+| `background: true` | Skip the refresh while the router is busy. A new visit can cancel a pending background fetch. |
+| `strictSource: true` | Require an explicit `target` and match that selector in a complete HTML response. Bare fragments are accepted. |
+
+```js
+await Gyos.refresh({ target: '#stock-list', background: true, strictSource: true });
+```
+
+A background call skipped before starting resolves as `aborted` with `committed: false`. It sends zero requests and runs zero navigation hooks. Once a DOM swap has started, its cleanup finishes before the waiting visit proceeds. Background refreshes skip the progress bar and view transitions. They return request failures to the caller and keep the current document mounted.
+
+With strict source matching, a complete HTML response starts with an HTML doctype or an opening `<html>` tag, optionally preceded by comments and whitespace. A complete document missing the target resolves as `invalid-response` with `committed: false` and `fallback: false`. The result includes the final response URL and HTTP status, even for a 200 response after a redirect. The live region and existing snapshot are preserved. For a bare fragment, Gyos uses the matching element if present and otherwise follows the usual fragment rules.
 
 This page is the practical reference for building with GyosJS. It is written for application developers, not for contributors reading the internals first.
 

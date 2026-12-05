@@ -709,7 +709,7 @@ Use each for the right job.
 
 ### Router-level hooks
 
-Since 0.4, every router hook registration returns unsubscribe. Use `onBeforeNavigate` for request indicators, `onBeforeSwap` for external widget disposal once a response is accepted, `onAfterNavigate` to mount after the swap pipeline, and `onNavigationEnd` to handle every final outcome. Rejected responses never run before-swap cleanup. Callbacks receive navigation context; see the [API tables](./api-reference.md#router-hooks) and [form/widget recipe](./boost-form-lifecycle.md).
+Since 0.4, every router hook registration returns an unsubscribe function. Use `onBeforeNavigate` for request indicators, `onBeforeSwap` for external widget disposal once a response is accepted, and `onAfterNavigate` to mount after the swap pipeline. `onNavigationEnd` receives the final outcome of navigations that started. Rejected responses leave before-swap cleanup untouched. See the [API tables](./api-reference.md#router-hooks) and [form/widget recipe](./boost-form-lifecycle.md).
 
 GyosJS exposes:
 

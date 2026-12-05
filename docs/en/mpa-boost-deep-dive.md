@@ -10,7 +10,7 @@ A direct HTML validation response can be rendered with `<form g-boost-errors="42
 
 Use a unique non-empty key on a head script, style, link or meta that must survive server head reconciliation. The existing node wins over incoming nodes with the same key until the app removes it or a full reload occurs. This is useful for SDKs appended at runtime. It does not bypass CSP, unload SDK state or replace body `g-persist`. Shared script/link URLs are normalized for identity while meaningful query/security attributes remain distinct.
 
-Hook registrations now return unsubscribe. `onBeforeSwap` is the cleanup point for a response that is about to replace content; `onNavigationEnd` reports every final outcome, including requests that retain the old DOM. See the [API context tables](./api-reference.md#router-hooks) and [form lifecycle recipes](./boost-form-lifecycle.md).
+Hook registrations return an unsubscribe function. `onBeforeSwap` is the cleanup point for a response that is about to replace content. `onNavigationEnd` reports the result of each navigation that started, including requests that retain the old DOM. See the [API context tables](./api-reference.md#router-hooks) and [form lifecycle recipes](./boost-form-lifecycle.md).
 
 GyosJS MPA boost is an attribute-driven router for server-rendered HTML. It lets you keep a normal multi-page architecture while upgrading links and forms into smoother, partial, state-aware navigation.
 
@@ -1001,6 +1001,8 @@ On `popstate`, GyosJS:
 - otherwise performs a normal fetch without changing history again
 
 A snapshot can show HTML from before a successful save. That save clears hover preloads, while Back/Forward can still restore a history snapshot. For a full-outlet flow that should fetch again on history visits, leave `g-snapshot` off the outlets throughout that flow. For an explicit update to the current page, `Gyos.refresh()` fetches the current URL and keeps history and scroll by default.
+
+When a timer or server event refreshes a region, see the [refresh options](./api-reference.md#refresh-options) for yielding to visits and checking the target in a complete SSR response. If several regions come from the same response, refresh their common wrapper to update them with one GET.
 
 ### Why this matters
 
