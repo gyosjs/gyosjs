@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import type { NavigationContext } from '../../src/core/router/router';
 
 // Locally generated PCM; no server media, credentials or external requests.
 function sound() {
@@ -54,6 +55,19 @@ for (const mode of ['inner', 'replace', 'morph', 'page-outlet']) {
 			await page.evaluate(({ mode }) => {
 				const w = window as any;
 				w.originalAudio = document.querySelector('audio'); w.pauses = 0;
+				w.mediaNavigations = [];
+				w.Gyos.onNavigationEnd((context: NavigationContext) => {
+					const audio = document.querySelectorAll('audio');
+					w.mediaNavigations.push({
+						path: new URL(context.url).pathname,
+						outcome: context.outcome,
+						committed: context.committed,
+						count: audio.length,
+						same: audio[0] === w.originalAudio,
+						paused: w.originalAudio.paused,
+						pauses: w.pauses,
+					});
+				});
 				if (mode === 'page-outlet') {
 					w.originalSeek = document.querySelector('#seek');
 					w.originalSeek.focus({ preventScroll: true });
@@ -81,11 +95,15 @@ for (const mode of ['inner', 'replace', 'morph', 'page-outlet']) {
 				await expect(page.locator('#toast')).toBeHidden();
 			}
 			if (!interrupted) {
-				await page.goBack(); await expect(page).toHaveURL(/\/persist-media\/start$/);
-				await expect.poll(() => page.evaluate(() => document.querySelector('audio') === (window as any).originalAudio)).toBe(true);
-				await page.goForward(); await expect(page).toHaveURL(/\/persist-media\/next$/);
-				await expect.poll(() => page.evaluate(() => document.querySelector('audio') === (window as any).originalAudio)).toBe(true);
-				expect(await page.locator('audio').evaluate((a: HTMLAudioElement) => a.paused)).toBe(false);
+				// Browser history updates the URL before Gyos reconnects the parked player.
+				const expectFinishedPlayback = (index: number, path: string) =>
+					expect.poll(() => page.evaluate(index => (window as any).mediaNavigations[index], index))
+						.toEqual({ path, outcome: 'success', committed: true, count: 1, same: true, paused: false, pauses: 0 });
+
+				await page.goBack();
+				await expectFinishedPlayback(1, '/persist-media/start');
+				await page.goForward();
+				await expectFinishedPlayback(2, '/persist-media/next');
 				if (mode === 'page-outlet') await expect(page.locator('#seek')).toBeFocused();
 			}
 			expect(errors).toEqual([]);
