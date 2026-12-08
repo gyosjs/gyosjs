@@ -132,11 +132,19 @@ async function classifyChanges(staging, destination, trackedFiles) {
 
 	for (const file of stagedFiles) {
 		if (!tracked.has(file)) continue;
+		const nextPath = path.join(staging, file);
+		const currentPath = safeTarget(destination, file);
 		const [next, current] = await Promise.all([
-			readFile(path.join(staging, file)),
-			readFile(safeTarget(destination, file))
+			readFile(nextPath),
+			readFile(currentPath)
 		]);
-		if (!next.equals(current)) changed.push(file);
+		if (next.equals(current)) continue;
+
+		// Both files will be staged at the same path in the public repository.
+		const [nextBlob, currentBlob] = runGit([
+			'hash-object', `--path=${file}`, '--', nextPath, currentPath
+		], destination).split(/\r?\n/);
+		if (nextBlob !== currentBlob) changed.push(file);
 	}
 
 	return {

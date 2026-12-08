@@ -88,6 +88,33 @@ describe('public source export and sync', () => {
 		expect(result.stderr).toContain('origin must point to gyosjs/gyosjs');
 	}, 30_000);
 
+	it('compares line endings using the destination Git configuration', async () => {
+		const destination = await createPublicClone();
+		git(['config', 'core.autocrlf', 'true'], destination);
+		const attributes = path.join(destination, '.git', 'info', 'attributes');
+		await writeFile(attributes, 'LICENSE.md -text\n');
+
+		let result = runExporter(['--sync', destination]);
+		expect(result.status, result.stderr).toBe(0);
+		commitAll(destination, 'initial export');
+
+		for (const name of ['README.md', 'LICENSE.md']) {
+			const file = path.join(destination, name);
+			const original = await readFile(file, 'utf8');
+			const withLF = original.replaceAll('\r\n', '\n');
+			await writeFile(file, original === withLF ? withLF.replaceAll('\n', '\r\n') : withLF);
+		}
+		commitAll(destination, 'change bytes in a path marked as binary');
+		expect(git(['status', '--porcelain'], destination)).toBe('');
+
+		result = runExporter(['--sync', '--dry-run', destination]);
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout.trim().split(/\r?\n/)).toEqual([
+			'Public sync preview: 0 added, 1 changed, 0 deleted',
+			'M LICENSE.md',
+		]);
+	}, 90_000);
+
 	it('keeps empty-directory export compatible and rejects unsafe destinations', async () => {
 		const destination = await mkdtemp(path.join(tmpdir(), 'gyosjs-export-test-'));
 		workspaces.push(destination);
