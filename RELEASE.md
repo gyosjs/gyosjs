@@ -35,6 +35,8 @@ npm run sync:public -- ../gyosjs-public
 
 Sync requires a clean Git root whose `origin` points to `gyosjs/gyosjs`. It preserves `.git` and ignored local caches, replaces tracked public files from an explicit allowlist, and scans exported text for known private absolute paths. Review the complete public diff before committing it.
 
+The dry-run compares file contents using the public checkout's Git normalization rules. It skips line-ending differences that Git would normalize and reports byte changes for paths marked as binary.
+
 The export includes runtime source, tests, examples, user docs, maintenance policy, release tooling, and GitHub workflows. It excludes private history, research artifacts, generated bundles, dependencies, caches, and reports.
 
 Push the reviewed public commit and wait for both normal CI jobs:
