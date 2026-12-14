@@ -61,6 +61,22 @@ describe('reactivity consistency', () => {
 		stop(); unsubscribe();
 	});
 
+	it('defers a batched write to a dependency of the running effect', async () => {
+		const count = signal(0);
+		const seen: number[] = [];
+		const stop = effect(() => {
+			const current = count();
+			seen.push(current);
+			if (current < 0) batch(() => { count(0); });
+		});
+		try {
+			batch(() => { count(-1); });
+			expect(seen).toEqual([0, -1]);
+			await flush();
+			expect(seen).toEqual([0, -1, 0]);
+		} finally { stop(); }
+	});
+
 	it('refreshes after each write/read pair while batching notifications once', async () => {
 		const source = signal(1);
 		const doubled = computed(() => source() * 2);

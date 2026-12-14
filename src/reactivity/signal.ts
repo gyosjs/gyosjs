@@ -661,6 +661,11 @@ export function batch(fn: () => void): void {
 		const effects = Array.from(batchedEffects);
 		batchedEffects.clear();
 		effects.forEach(effect => {
+			// A running effect can only observe this write after it unwinds.
+			if (runningEffects.has(effect)) {
+				queueEffect(effect);
+				return;
+			}
 			// This batch also settles any earlier queued write to this observer.
 			effectQueue.delete(effect);
 			try {

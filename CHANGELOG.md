@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Rerun a reactive effect in a microtask when a batch it starts changes a dependency that it has already read.
+
 ## [0.6.4] - 2026-12-06
 
 ### Performance
