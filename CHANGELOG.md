@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Deliver signal subscriptions once per settled write and defer reentrant callbacks when a batch updates the signal from inside its subscriber.
+- Dispose child scopes and their effects when `g-markdown` replaces existing content.
+
 ## [0.6.5] - 2026-12-14
 
 ### Fixed

@@ -14,13 +14,14 @@ function mount(template: string, definition: any) {
 afterEach(() => { Gyos.cleanup(); document.body.innerHTML = ''; vi.useRealTimers(); });
 
 describe('template ownership boundaries', () => {
-  it.each(['g-html', 'g-text'])('disposes child scopes replaced by %s', async directive => {
+  it.each(['g-html', 'g-text', 'g-markdown'])('disposes child scopes replaced by %s', async directive => {
     const unmounted = vi.fn(); const observed = vi.fn(); const value = Gyos.signal(0);
     Gyos.scope('ReplacedChild', () => ({ onMount() { this.$effect(() => observed(value())); }, onUnmount: unmounted }));
     const { root } = mount(`<section ${directive}="content"><b g-scope="ReplacedChild">old</b></section>`, { content: 'replacement' });
     expect(root.textContent).toBe('replacement'); expect(unmounted).toHaveBeenCalledTimes(1);
-    const before = observed.mock.calls.length;
-    value(1); await flush(); expect(observed).toHaveBeenCalledTimes(before);
+    expect(Array.from(Gyos.mountedScopes().keys())).toEqual([root]);
+    expect(observed.mock.calls).toEqual([[0]]);
+    value(1); await flush(); expect(observed.mock.calls).toEqual([[0]]);
   });
 
   it('mounts a child scope on the structural branch root exactly once', async () => {

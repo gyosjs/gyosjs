@@ -14,6 +14,7 @@
  * // <input g-focus />
  */
 import type { Directive } from '../types';
+import { disposeNode } from '../template/cleanup';
 import { getScopeFromElement } from './scope-registry';
 import { revealDirective } from './reveal';
 
@@ -211,6 +212,7 @@ directive('markdown', {
 			)
 			.replace(/`(.*)`/gim, '<code>$1</code>')
 			.replace(/\n/gim, '<br />');
+		Array.from(el.childNodes).forEach(child => disposeNode(child));
 		el.innerHTML = html;
 	},
 });
