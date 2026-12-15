@@ -275,7 +275,18 @@ export function signal<T>(initialValue: T, debugOrOptions?: string | SignalOptio
 		subscribe: {
 			value: function (fn: () => void) {
 				let active = true;
-				const callback = () => { if (active) untrack(fn); };
+				let deliveredVersion = source.version;
+				const callback = () => {
+					// A nested batch can deliver a write already captured by a flush.
+					if (!active || deliveredVersion === source.version) return;
+					deliveredVersion = source.version;
+					runningEffects.add(callback);
+					try {
+						untrack(fn);
+					} finally {
+						runningEffects.delete(callback);
+					}
+				};
 				subscribers.add(callback);
 				return () => {
 					active = false;
