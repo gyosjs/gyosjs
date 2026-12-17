@@ -5,7 +5,7 @@ import { parseTemplate } from '../template/parser';
 import { hydrationManager, getHydrationStrategy } from './hydration';
 import { registerMountedScope, getMountedScope, getScopeFromElement, scopeCached, getAllMountedScopes } from './scope-registry';
 import { makeReactive, SCOPE_VERSION } from './reactive';
-import { deepEqual, clone, DEBUG, walkerDOM, hasStructuralParent, hasUnsafePropertyPath, isInIgnoredTree } from '../utils/helpers';
+import { deepEqual, clone, DEBUG, walkerDOM, isInStructuralTemplate, hasUnsafePropertyPath, isInIgnoredTree } from '../utils/helpers';
 import { processParse, setMountFunction } from '../template/process';
 import { disposeEffects } from '../template/cleanup';
 import { cleanupGeneration } from '../template/lifetime';
@@ -85,7 +85,7 @@ export function mountAll(root?: HTMLElement | Iterable<HTMLElement>): void {
 	allElements.sort((a, b) => getDepth(b) - getDepth(a));
 
 	// Filter out elements inside structural directives - they will be mounted by structural processor
-	allElements.forEach(el => !el.hasAttribute('*if') && !el.hasAttribute('*for') && !hasStructuralParent(el) && mount(el as HTMLElement));
+	allElements.forEach(el => !isInStructuralTemplate(el) && mount(el as HTMLElement));
 	diagnoseUnscopedReveals(document.body);
 }
 
@@ -98,7 +98,7 @@ export function mountTree(el: HTMLElement): void {
 
 	// Child scopes own their subtree before an existing parent scope parses the insertion.
 	candidates.sort((a, b) => getDepth(b) - getDepth(a));
-	candidates.forEach(element => !element.hasAttribute('*if') && !element.hasAttribute('*for') && !hasStructuralParent(element) && mount(element));
+	candidates.forEach(element => !isInStructuralTemplate(element) && mount(element));
 	diagnoseUnscopedReveals(el);
 
 	if (getMountedScope(el)) return;
