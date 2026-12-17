@@ -16,6 +16,42 @@ function mount(definition: any, template = '') {
 }
 afterEach(() => { Gyos.cleanup(); document.body.innerHTML = ''; vi.restoreAllMocks(); });
 
+describe('watch callback isolation', () => {
+  it('observes a return to the initial value after the callback throws', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { state } = mount(() => ({ count: 0 }));
+    const changed = vi.fn((count: number) => {
+      if (count === 1) throw new Error('watch callback failed');
+    });
+    state.$watch('count', changed);
+
+    state.count = 1;
+    await flush();
+    state.count = 0;
+    await flush();
+
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(changed.mock.calls).toEqual([[1, 0], [0, 1]]);
+  });
+
+  it.each([false, true])('isolates the next snapshot from callback mutations (immediate=%s)', async immediate => {
+    const { state } = mount(() => ({ value: { count: 0 } }));
+    const seen: [number, number | undefined][] = [];
+    state.$watch('value', (value: { count: number }, previous?: { count: number }) => {
+      seen.push([value.count, previous?.count]);
+      value.count++;
+    }, { deep: true, immediate });
+
+    state.value.count = 1;
+    await flush();
+    state.value.count = 2;
+    await flush();
+
+    expect(seen).toEqual(immediate ? [[0, undefined], [1, 0], [2, 1]] : [[1, 0], [2, 1]]);
+    expect(state.value.count).toBe(2);
+  });
+});
+
 describe('deep watch snapshots', () => {
   it('preserves sparse array lengths and own data keys without prototype mutation', () => {
     const original = JSON.parse('{"__proto__":{"label":"data"}}');

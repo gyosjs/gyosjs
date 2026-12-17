@@ -520,39 +520,29 @@ function createContext(el: HTMLElement, getInstance: () => any): ComponentContex
 				return current;
 			};
 
-			let oldValue: any;
+			let previousValue: any;
 			let initialized = false;
 
 			// Create effect that tracks the property
 			const watchEffect = effect(() => {
 				// Access the property to track it (supports nested paths)
 				const newValue = getNestedValue(instance, key);
-				const clonedValue = deep && typeof newValue === 'object'
-					? clone(newValue) // Deep clone for deep watching
+				const nextValue = deep && typeof newValue === 'object'
+					? clone(newValue)
 					: newValue;
+				if (initialized && (deep ? deepEqual(previousValue, nextValue) : Object.is(previousValue, nextValue))) return;
 
-				if (!initialized) {
-					oldValue = clonedValue;
-					initialized = true;
+				// Advance the baseline before user code and keep its snapshot private.
+				const notify = initialized || immediate;
+				const oldValue = previousValue;
+				previousValue = nextValue;
+				initialized = true;
+				if (!notify) return;
 
-					// Call immediately if requested
-					if (immediate) {
-						untrack(() => handler.call(instance, clonedValue, undefined));
-					}
-					return;
-				}
-
-				// Check if value actually changed
-				const changed = deep
-					? !deepEqual(oldValue, clonedValue)
-					: !Object.is(oldValue, clonedValue);
-
-				if (changed) {
-					untrack(() => handler.call(instance, clonedValue, oldValue));
-					oldValue = deep && typeof clonedValue === 'object'
-						? clone(clonedValue)
-						: clonedValue;
-				}
+				untrack(() => {
+					const callbackValue = deep && typeof nextValue === 'object' ? clone(nextValue) : nextValue;
+					handler.call(instance, callbackValue, oldValue);
+				});
 			});
 
 			const stopWatching = () => {
