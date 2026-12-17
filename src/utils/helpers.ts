@@ -226,15 +226,17 @@ export function log(...args: unknown[]): void {
 }
 
 /**
- * Check if element or any ancestor has structural directive
+ * Check if a structural directive must render this element before it can mount.
  */
-export function hasStructuralParent(el: Element): boolean {
-	let current: Element | null = el.parentElement;
+export function isInStructuralTemplate(el: Element): boolean {
+	let current: Element | null = el;
 	while (current) {
-		if (current.hasAttribute('*if') || 
-			current.hasAttribute('*for') || 
-			current.hasAttribute('*switch') ||
-			current.hasAttribute('*await')) return true;
+		if (current.hasAttribute('*if') ||
+			current.hasAttribute('*elseif') ||
+			current.hasAttribute('*else') ||
+			current.hasAttribute('*for')) return true;
+		// Switch and await keep their containers and replace only their content.
+		if (current !== el && (current.hasAttribute('*switch') || current.hasAttribute('*await'))) return true;
 		current = current.parentElement;
 	}
 	return false;

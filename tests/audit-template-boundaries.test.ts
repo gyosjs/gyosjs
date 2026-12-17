@@ -34,6 +34,33 @@ describe('template ownership boundaries', () => {
     state.show = true; await flush(); expect(mounted).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ['*else', 'branch root'],
+    ['*else', 'descendant'],
+    ['*elseif="true"', 'branch root'],
+    ['*elseif="true"', 'descendant'],
+  ])('waits to mount a scope on the %s %s until the branch is selected', async (directive, location) => {
+    const mounted = vi.fn(), unmounted = vi.fn();
+    const name = `DeferredBranch${++id}`;
+    Gyos.scope(name, () => ({ onMount: mounted, onUnmount: unmounted }));
+    const branch = location === 'branch root'
+      ? `<section ${directive} g-scope="${name}"></section>`
+      : `<section ${directive}><span g-scope="${name}"></span></section>`;
+    const { root, state } = mount(`<section *if="show">First</section>${branch}`, { show: true });
+
+    expect(mounted).not.toHaveBeenCalled();
+    expect(Array.from(Gyos.mountedScopes().keys())).toEqual([root]);
+
+    state.show = false;
+    await flush();
+    expect(mounted).toHaveBeenCalledTimes(1);
+
+    state.show = true;
+    await flush();
+    expect(unmounted).toHaveBeenCalledTimes(1);
+    expect(Array.from(Gyos.mountedScopes().keys())).toEqual([root]);
+  });
+
   it('cleans a portal when its owning scope is removed', async () => {
     const count = Gyos.signal(1);
     const { root } = mount('<section *if="true" g-portal="body"><b>{count()}</b></section>', { count });

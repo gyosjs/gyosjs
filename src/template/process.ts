@@ -9,7 +9,7 @@ import { processAwaitDirective, processForDirective, processIfChain, processSwit
 import { processTextNodes } from "./text";
 import { beginEffectCollection, flushEffectCollection } from "./effect-queue";
 import { getScopeFromElement } from "../core/scope-registry";
-import { hasStructuralParent, isInIgnoredTree, isInStaticTree, walkerDOM } from "../utils/helpers";
+import { isInStructuralTemplate, isInIgnoredTree, isInStaticTree, walkerDOM } from "../utils/helpers";
 import { cleanupGeneration } from './lifetime';
 
 // Mount function injected from component.ts to avoid circular dependency
@@ -126,7 +126,7 @@ export function processParse(element: HTMLElement, scope: any, fromStructural = 
     if (fromStructural && mountFunction) {
         const scopeElements = element.querySelectorAll('[g-scope]');
 		scopeElements.forEach(el => {
-			if (!isInIgnoredTree(el) && !hasStructuralParent(el)) mountFunction!(el as HTMLElement);
+			if (!isInIgnoredTree(el) && !isInStructuralTemplate(el)) mountFunction!(el as HTMLElement);
 		});
     }
 
