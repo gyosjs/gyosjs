@@ -116,25 +116,33 @@ export function processFormDirective(form: HTMLFormElement, scope: any): void {
 
     const state = getFormState(form);
     registerValidatedForm(form);
+    let active = true;
 
     // Create validateAll function
     const validateAll = async (): Promise<boolean> => {
-        const validators = formValidators.get(form) || [];
+        while (active) {
+            const validators = [...(formValidators.get(form) || [])];
+            const touchedObj = { ...state.touched.value };
+            Object.keys(touchedObj).forEach(fieldName => {
+                touchedObj[fieldName] = true;
+            });
 
-        const touchedObj = { ...state.touched.value };
-        Object.keys(touchedObj).forEach(fieldName => {
-            touchedObj[fieldName] = true;
-        });
+            state.touched.value = touchedObj;
 
-        // Trigger signal update once
-        state.touched.value = { ...touchedObj };
+            // Run all validators in parallel.
+            await Promise.all(validators.map(validator => validator()));
+            if (!active) return false;
 
-        // Run all validators in parallel
-        await Promise.all(validators.map(validator => validator()));
+            // Structural changes can replace fields while validation is in flight.
+            const current = formValidators.get(form) || [];
+            if (current.length !== validators.length || current.some((validator, index) => validator !== validators[index])) {
+                continue;
+            }
 
-        updateFormState(state);
-
-        return !state.$invalid.value;
+            updateFormState(state);
+            return !state.$invalid.value;
+        }
+        return false;
     };
 
     state.validateAll = validateAll;
@@ -162,7 +170,6 @@ export function processFormDirective(form: HTMLFormElement, scope: any): void {
     let validatingSubmission = false;
     let replayScheduled = false;
     let replayTimer: ReturnType<typeof setTimeout> | undefined;
-    let active = true;
 
     // Hold the first submit while validation runs, then replay a normal submit
     // so MPA Boost, native navigation, and user submit listeners keep working.
