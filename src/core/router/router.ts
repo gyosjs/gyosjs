@@ -7,6 +7,7 @@ import { mountAll } from '../component';
 import { getScopeFromElement } from '../scope-registry';
 import { disposeEffects } from '../../template/cleanup';
 import { evaluateExpression } from '../../template/expression';
+import { captureModelDrafts, mountWithModelDrafts } from '../../template/model';
 import { ProgressBar } from '../../utils/progress-bar';
 import { showTargetSpinner, hideTargetSpinner } from '../../utils/target-spinner';
 import { log } from '../../utils/helpers';
@@ -963,6 +964,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			if (outgoingHistoryFragment) routerHistoryState.staticFragment = true;
 			let historyEdge: { currentEntryId: string; nextEntryId: string } | null = null;
 			let committedRoots: Node[] = [];
+			let modelDrafts: ReturnType<typeof captureModelDrafts>;
 			let finalized = false;
 			const finalizeCommit = () => {
 				if (finalized) return;
@@ -974,12 +976,13 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 				if (historyEdge) {
 					setHistoryFragment(historyEdge.nextEntryId, historyEdge.currentEntryId, target!);
 				}
-				mountAll(mountRoots.length > 0 ? mountRoots : undefined);
+				mountWithModelDrafts(modelDrafts, () => mountAll(mountRoots.length > 0 ? mountRoots : undefined));
 			};
 
 			if (destructiveSwap) {
 				transaction.persistedFocus = trackPersistedFocus(target!);
 				detachPersist(target!);
+				if (swapMode === 'morph') modelDrafts = captureModelDrafts(target!);
 				cleanupTarget(target!);
 			}
 

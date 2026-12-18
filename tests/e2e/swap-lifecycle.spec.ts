@@ -3,6 +3,38 @@ import { expect, test } from '@playwright/test';
 const base = '/swap-lifecycle';
 const bundle = '/gyos-dist/gyos.csp.auto.min.js';
 
+test('background partial morph retains a focused debounced text draft', async ({ page }) => {
+	const editor = '<section id="editor"><input id="draft" g-model.debounce.500="query" value="server"></section>';
+	await page.route('**/draft-form', route => route.fulfill({
+		contentType: 'text/html',
+		body: route.request().isNavigationRequest()
+			? `<!doctype html><head><script src="${bundle}"></script></head><body g-boost><main g-outlet g-scope="{ query: 'server' }">${editor}<output>{query}</output></main></body>`
+			: editor.replace('</section>', '<b>Updated</b></section>')
+	}));
+	await page.goto('/draft-form');
+	await expect(page.locator('output')).toHaveText('server');
+	await page.clock.install();
+	await page.clock.pauseAt(new Date(Date.now() + 60_000));
+	await page.locator('#draft').evaluate((element: HTMLInputElement) => {
+		element.focus();
+		element.value = 'draft text';
+		element.setSelectionRange(1, 4);
+		element.dispatchEvent(new Event('input', { bubbles: true }));
+	});
+	await page.clock.runFor(100);
+	const result = await page.evaluate(async () => {
+		const input = document.querySelector<HTMLInputElement>('#draft')!;
+		const { outcome } = await (window as any).Gyos.refresh({ target: '#editor', swap: 'morph', background: true });
+		return { outcome, sameNode: document.querySelector('#draft') === input, focused: document.activeElement === input, value: input.value, selection: [input.selectionStart, input.selectionEnd] };
+	});
+	expect(result).toEqual({ outcome: 'success', sameNode: true, focused: true, value: 'draft text', selection: [1, 4] });
+	await expect(page.locator('#editor b')).toHaveText('Updated');
+	await page.clock.runFor(399);
+	await expect(page.locator('output')).toHaveText('server');
+	await page.clock.runFor(1);
+	await expect(page.locator('output')).toHaveText('draft text');
+});
+
 for (const fallback of [false, true]) {
 	test(`morph rotates keyed rows with a focused dirty input (fallback=${fallback})`, async ({ page }) => {
 		await page.route('**/keyed-table/*', route => {

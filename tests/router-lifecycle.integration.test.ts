@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '../src/index';
 import { mountAll, scope } from '../src/core/component';
 import { disposeEffects } from '../src/template/cleanup';
 import { __routerTest } from '../src/core/router/router';
 import { resetPersistState } from '../src/core/router/persist';
+import { getMountedScope } from '../src/core/scope-registry';
 
 const response = (html: string) => Promise.resolve(new Response(html, {
 	status: 200,
@@ -92,6 +94,69 @@ describe('router scope lifecycle', () => {
 		expect(document.querySelector('label')!.textContent).toBe('New');
 		expect(mounts).toBe(2);
 		expect(unmounts).toBe(1);
+	});
+
+	it('preserves a pending debounced draft during a partial morph of its live scope', async () => {
+		vi.useFakeTimers();
+		try {
+			scope('RouterModelDraft', () => ({ query: 'server' }));
+			document.body.innerHTML = `
+				<main g-scope="RouterModelDraft" g-outlet>
+					<section id="editor"><input id="query" g-model.debounce.500="query" value="server"></section>
+					<button id="refresh" g-target="#editor" g-swap="morph" g-noscroll></button>
+				</main>`;
+			mountAll();
+			const state = getMountedScope(document.querySelector('main')!);
+			const input = document.querySelector<HTMLInputElement>('#query')!;
+			input.focus();
+			input.value = 'draft text';
+			input.setSelectionRange(1, 4);
+			input.dispatchEvent(new Event('input', { bubbles: true }));
+			await vi.advanceTimersByTimeAsync(100);
+			global.fetch = vi.fn(() => response('<section id="editor"><input id="query" g-model.debounce.500="query" value="server"><b>Updated</b></section>')) as any;
+
+			await (__routerTest as any).navigate({
+				url: '/refresh-draft', method: 'GET', trigger: document.getElementById('refresh'), changeState: false
+			});
+
+			expect(document.getElementById('query')).toBe(input);
+			expect(input.value).toBe('draft text');
+			expect(document.activeElement).toBe(input);
+			expect([input.selectionStart, input.selectionEnd]).toEqual([1, 4]);
+			expect(state.query).toBe('server');
+			await vi.advanceTimersByTimeAsync(399);
+			expect(state.query).toBe('server');
+			await vi.advanceTimersByTimeAsync(1);
+			expect(state.query).toBe('draft text');
+		} finally { vi.useRealTimers(); }
+	});
+
+	it.each(['different binding', 'replacement', 'remounted scope'])('cancels a pending draft on %s', async change => {
+		vi.useFakeTimers();
+		try {
+			const remount = change === 'remounted scope';
+			const scopeName = 'RouterCancelledDraft';
+			scope(scopeName, () => ({ query: 'server', other: 'other' }));
+			const markup = (field: string) => `<main id="app" g-scope="${scopeName}" g-outlet>
+				<section id="editor"><input id="query" g-model.debounce.500="${field}" value="server"></section></main>`;
+			document.body.innerHTML = `${markup('query')}<button id="refresh" g-target="${remount ? '#app' : '#editor'}" g-swap="${change === 'replacement' ? 'replace' : 'morph'}" g-noscroll></button>`;
+			mountAll();
+			const original = getMountedScope(document.querySelector('main')!);
+			const input = document.querySelector<HTMLInputElement>('#query')!;
+			input.value = 'stale draft';
+			input.dispatchEvent(new Event('input', { bubbles: true }));
+			global.fetch = vi.fn(() => response(markup(change === 'different binding' ? 'other' : 'query'))) as any;
+
+			await (__routerTest as any).navigate({
+				url: '/cancel-draft', method: 'GET', trigger: document.getElementById('refresh'), changeState: false
+			});
+			await vi.advanceTimersByTimeAsync(500);
+			const current = getMountedScope(document.querySelector('main')!);
+			expect(original.query).toBe('server');
+			expect(current.query).toBe('server');
+			expect(current.other).toBe('other');
+			expect(document.querySelector<HTMLInputElement>('#query')!.value).toBe(change === 'different binding' ? 'other' : 'server');
+		} finally { vi.useRealTimers(); }
 	});
 
 	it('mounts and removes a scope declared on the global outlet across inner layout swaps', async () => {
