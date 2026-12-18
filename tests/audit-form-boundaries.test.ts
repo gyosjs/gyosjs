@@ -56,6 +56,48 @@ describe('form lifecycle audit', () => {
     expect(await state.form.validateAll()).toBe(true);
   });
 
+  it('validates a newly selected form branch before approving a pending submit', async () => {
+    let resolve!: (value: true) => void;
+    const submitted = vi.fn();
+    Gyos.validator('auditFormBranch', () => new Promise<true>(done => { resolve = done; }));
+    const state = mount(
+      '<input *if="show" name="email" value="old" g-validate="auditFormBranch"><input *else name="phone" g-validate="required">',
+      { show: true, submitForm: submitted }
+    );
+    const form = document.querySelector('form')!;
+    form.setAttribute('g-submit', 'submitForm');
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    state.show = false;
+    await flush();
+    resolve(true);
+    await flush();
+    await flush();
+
+    expect(submitted).not.toHaveBeenCalled();
+    expect(state.form.errors().phone).toBeTruthy();
+    expect(state.form.touched().phone).toBe(true);
+
+    form.querySelector('input')!.value = '123456';
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flush();
+    expect(submitted).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not report successful validation after the form is disposed', async () => {
+    let resolve!: (value: true) => void;
+    Gyos.validator('auditFormUnmount', () => new Promise<true>(done => { resolve = done; }));
+    const state = mount('<input name="email" g-validate="auditFormUnmount">');
+    const validateAll = state.form.validateAll;
+    const pending = validateAll();
+
+    Gyos.cleanup(document.querySelector('form')!, true);
+    resolve(true);
+
+    expect(await pending).toBe(false);
+    expect(await validateAll()).toBe(false);
+  });
+
   it('registers and unregisters fields rendered by structural directives', async () => {
     const state = mount('<input *if="show" name="email" g-validate="required">', { show: true });
     expect(await state.form.validateAll()).toBe(false);

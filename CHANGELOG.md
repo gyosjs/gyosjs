@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Dispose child scopes and their effects when `g-markdown` replaces existing content.
 - Preserve `$watch` change detection when a callback throws or modifies the snapshot it receives from a deep watch.
 - Mount scopes inside an `*elseif` or `*else` branch only when the branch is selected.
+- Revalidate the current form fields when they change during a validation request, and reject validation success after the form is disposed.
 
 ## [0.6.5] - 2026-12-14
 
