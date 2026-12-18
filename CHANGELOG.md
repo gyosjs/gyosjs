@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-18
+
 ### Fixed
 
 - Deliver signal subscriptions once per settled write and defer reentrant callbacks when a batch updates the signal from inside its subscriber.
@@ -13,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Preserve `$watch` change detection when a callback throws or modifies the snapshot it receives from a deep watch.
 - Mount scopes inside an `*elseif` or `*else` branch only when the branch is selected.
 - Revalidate the current form fields when they change during a validation request, and reject validation success after the form is disposed.
+- Preserve a pending debounced text edit during a partial morph when its input, binding, and surrounding live scope are reused.
 
 ## [0.6.5] - 2026-12-14
 
@@ -328,7 +331,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - This is an experimental `0.x` release. Router, morphing, expression evaluation, and browser edge cases should be evaluated against an application's requirements before production adoption.
 
-[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.6.5...HEAD
+[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.6.6...HEAD
+[0.6.6]: https://github.com/gyosjs/gyosjs/compare/v0.6.5...v0.6.6
 [0.6.5]: https://github.com/gyosjs/gyosjs/compare/v0.6.4...v0.6.5
 [0.6.4]: https://github.com/gyosjs/gyosjs/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/gyosjs/gyosjs/compare/v0.6.2...v0.6.3

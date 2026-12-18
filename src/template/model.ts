@@ -9,6 +9,47 @@ import { DEBUG, hasUnsafePropertyPath, isInIgnoredTree, isInStaticParent } from 
 import { queueReactiveEffect } from './effect-queue';
 import { ensureModelPropertyOwner } from './scope-chain';
 
+interface PendingDraft {
+    scope: any;
+    attribute: string;
+    expression: string;
+    type: string;
+    value: string;
+    deadline: number;
+}
+
+interface ModelDraft extends PendingDraft {
+    owner: Element;
+    selection?: { start: number; end: number; direction: 'forward' | 'backward' | 'none' };
+}
+
+const pendingDrafts = new Map<HTMLElement, PendingDraft>();
+let restoringDrafts: Map<HTMLElement, ModelDraft> | undefined;
+
+export function captureModelDrafts(target: HTMLElement): Map<HTMLElement, ModelDraft> | undefined {
+    if (pendingDrafts.size === 0) return;
+    const captured = new Map<HTMLElement, ModelDraft>();
+    for (const [element, draft] of pendingDrafts) {
+        if (!target.contains(element)) continue;
+        const owner = element.closest('[g-scope]');
+        // Only transfer edits within a scope that lives outside the swap.
+        const field = element as HTMLInputElement | HTMLTextAreaElement;
+        if (!owner || target.contains(owner) || field.type !== draft.type || field.value !== draft.value) continue;
+        const selection = field.ownerDocument.activeElement === field && field.selectionStart !== null && field.selectionEnd !== null
+            ? { start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection ?? 'none' }
+            : undefined;
+        captured.set(element, { ...draft, owner, selection });
+    }
+    return captured;
+}
+
+export function mountWithModelDrafts(drafts: Map<HTMLElement, ModelDraft> | undefined, mount: () => void): void {
+    const previous = restoringDrafts;
+    restoringDrafts = drafts;
+    try { mount(); }
+    finally { restoringDrafts = previous; }
+}
+
 /**
  * Parse path kiểu:
  *  - "user.name"
@@ -131,7 +172,20 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
 
     // Set initial value (no pipes in v-model)
     const initialValue = evaluateExpression(expr, currentScope, false);
-    if (inputElement.type === 'checkbox') {
+    const capturedDraft = restoringDrafts?.get(element);
+    restoringDrafts?.delete(element);
+    const draft = capturedDraft && capturedDraft.scope === currentScope && capturedDraft.owner === element.closest('[g-scope]')
+        && capturedDraft.attribute === modelAttr.name && capturedDraft.expression === expr && capturedDraft.type === inputElement.type
+        ? capturedDraft : undefined;
+    if (draft) {
+        if (inputElement.value !== draft.value) inputElement.value = draft.value;
+        if (draft.selection && inputElement.ownerDocument.activeElement === inputElement && (
+            inputElement.selectionStart !== draft.selection.start || inputElement.selectionEnd !== draft.selection.end ||
+            inputElement.selectionDirection !== draft.selection.direction
+        )) {
+            inputElement.setSelectionRange(draft.selection.start, draft.selection.end, draft.selection.direction);
+        }
+    } else if (inputElement.type === 'checkbox') {
         inputElement.checked = !!unref(initialValue);
     } else if (inputElement.type === 'radio') {
         inputElement.checked = String(unref(initialValue)) === inputElement.value;
@@ -141,15 +195,23 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
 
     // Debounce helper
     let timeoutId: any;
-    const debouncedUpdate = (value: any) => {
+    const debouncedUpdate = (value: any, deadline?: number) => {
+        const rawValue = value;
         if (modifiers.includes('number')) value = Number(value);
         if (modifiers.includes('trim') && typeof value === 'string') value = value.trim();
 
         if (hasDebounce) {
             clearTimeout(timeoutId);
+            const due = deadline ?? Date.now() + debounceMs;
+            if (typeof rawValue === 'string' && (element instanceof HTMLTextAreaElement ||
+                (element instanceof HTMLInputElement && !['radio', 'checkbox', 'file'].includes(element.type)))) {
+                pendingDrafts.set(element, { scope: currentScope, attribute: modelAttr.name, expression: expr, type: inputElement.type, value: rawValue, deadline: due });
+            }
             timeoutId = setTimeout(() => {
+                pendingDrafts.delete(element);
+                timeoutId = undefined;
                 setProperty(currentScope, expr, value);
-            }, debounceMs);
+            }, Math.max(0, due - Date.now()));
         } else {
             setProperty(currentScope, expr, value);
         }
@@ -167,16 +229,24 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
 
     const cleanupInput = () => {
 		inputElement.removeEventListener('input', eventInput);
+		pendingDrafts.delete(element);
 		if (timeoutId) {
 			clearTimeout(timeoutId);
 			timeoutId = undefined;
 		}
 	};
 
+    if (draft) debouncedUpdate(draft.value, draft.deadline);
+
     // Update view when model changes
+    let preservingDraft = !!draft;
     queueReactiveEffect(element, () => {
         // No pipes in v-model reactive updates
         const newValue = evaluateExpression(expr, currentScope, false);
+        if (preservingDraft) {
+            preservingDraft = false;
+            return;
+        }
         if (inputElement.type === 'checkbox') {
             inputElement.checked = !!unref(newValue);
         } else if (inputElement.type === 'radio') {
