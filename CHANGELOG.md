@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Restore the latest partial HTML after replacing a history entry. Back and Forward use the full outlet when the replacement changes regions. ([#60](https://github.com/gyosjs/gyosjs/issues/60))
 - Revalidate updated form controls after a partial swap finishes mounting. Cancel a pending submission if its button changes purpose, and block early submissions of incoming `g-form` elements while their scripts load.
 - Preserve the first text edit made while a partial morph waits for scripts, including when the refresh is canceled after commit. Reuse the edit only for the same control, binding and surviving scope.
 
