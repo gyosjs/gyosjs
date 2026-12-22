@@ -95,7 +95,7 @@ Use the browser's find command on this page when you already know the API name.
 | Composables | `useFetch`, `useCounter`, `useToggle`, `useLocalStorage`, `useInterval`, `useTimeout`, `useDebounce`, `useThrottle`, `useMouse`, `useWindowSize`, `useMediaQuery`, `useAsync` |
 | Transition and portal | `registerTransition`, `getTransitionConfig`, `applyTransitionStyles`, `portalCreate`, `portalDestroy` |
 | Utilities | `ready`, `nextTick`, `debounce`, `throttle`, `setCspNonce`, `version` |
-| MPA Boost | `startRouter`, navigation hooks, `g-boost`, `g-no-boost`, `g-outlet`, `g-target`, `g-swap`, `g-preload`, `g-snapshot`, `g-persist`, history, spinner, custom-action, and script attributes |
+| MPA Boost | `startRouter`, navigation hooks, `g-boost`, `g-no-boost`, `g-outlet`, `g-target`, `g-search`, `g-swap`, `g-preload`, `g-snapshot`, `g-persist`, history, spinner, custom-action, and script attributes |
 
 Strict CSP deployments use a separate package entry and a restricted expression language. See [Content Security Policy](./content-security-policy.md) for installation, supported syntax, nonce handling, and security boundaries.
 
@@ -1635,6 +1635,30 @@ Current router notes that matter for users:
 - it supports snapshots, persist islands, partial swaps, and script handling
 - rejected GET requests can fall back to native navigation; sent mutation requests are never replayed automatically
 - when navigations overlap, only the latest navigation may update the DOM
+
+### Live search with `g-search` (unreleased)
+
+Use a normal GET form on a server-rendered list. Put `g-boost` on the body or the form. The router listens for edits even outside a scope. The server should support the same form submission with JavaScript disabled.
+
+```html
+<form g-boost method="get" action="/products" g-search="350" g-target="#results">
+  <label>Find products <input type="search" name="q"></label>
+  <input type="hidden" name="store" value="north">
+  <button>Search</button>
+</form>
+<section id="results" aria-live="polite">
+  <!-- Render the matching products here. -->
+</section>
+```
+
+On `/products`, typing `tea` requests `/products?q=tea&store=north`. Return HTML containing the same `#results` wrapper, either by itself or inside a full document. Gyos replaces its contents, leaving the search field and scroll position alone. Use a separate results region outside the form. The target cannot be an outlet.
+
+- A bare `g-search` waits 350 ms. An integer overrides the delay in milliseconds. Text input waits for composition to end. A single select change or form submission flushes the pending edit immediately.
+- The first changed query pushes a history entry. Further searches replace that entry. Back and Forward restore the region and its filters from the URL. Another navigation starts a new search history sequence.
+- A new edit cancels an unfinished search read. Edits during unrelated navigation or a write are skipped. The next edit can search again. If a swap is already running, the latest edit waits for it to finish.
+- HTTP errors, redirects, missing wrappers and network failures leave the previous results and URL in place. Use `Gyos.onNavigationEnd` to observe the outcome. A live search is a background GET and does not emit form submission lifecycle events.
+
+Use the current path as the action, without a query or hash. Give each field a unique name. Supported controls are text and search inputs, hidden fields and single selects. Use an unnamed submit button. Forms with other named controls, submitter overrides, `g-model`, `g-form`, `g-submit`, `g-validate`, `g-swap` or `g-current-state` keep their usual submission behavior. A registered custom `search` directive takes precedence.
 
 ### Router hooks
 

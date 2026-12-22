@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Add `g-search` to boosted GET forms for debounced, server-rendered results with cancellation, IME handling and Back/Forward support.
 - Scope factories and `onMount(ctx)` can use `ctx.signal` to cancel fetches and remove event listeners automatically when the mount ends.
 
 ### Fixed
