@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Track property presence in reactive objects and arrays so `in`, `Reflect.has()` and sparse array methods such as `filter()` update when keys appear or disappear.
 - Recheck edited fields and cross-field rules before approving an asynchronous form submission. Cancel replay if the original submit button is no longer available.
 - Apply pending debounced models from the validated form before calling its `g-submit` method.
 - Dispose nested scopes and effects when `g-errors` replaces their content.
