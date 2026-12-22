@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Scope factories and `onMount(ctx)` can use `ctx.signal` to cancel fetches and remove event listeners automatically when the mount ends.
+
 ### Fixed
 
 - Restore the latest partial HTML after replacing a history entry. Back and Forward use the full outlet when the replacement changes regions. ([#60](https://github.com/gyosjs/gyosjs/issues/60))

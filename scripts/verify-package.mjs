@@ -105,6 +105,11 @@ import CspAutoGyos from 'gyosjs/csp/auto';
 import 'gyosjs/styles.css';
 
 const count = signal(1);
+Gyos.scope('ScopeLifetime', ctx => {
+  const signal: AbortSignal = ctx.signal;
+  return { onMount(current) { window.addEventListener('resize', () => {}, { signal: current.signal }); } };
+});
+CspGyos.scope('CspLifetime', { onMount(ctx) { const signal: AbortSignal = ctx.signal; } });
 const refreshOptions = { target: '#stock-list', background: true, strictSource: true } satisfies
   RefreshOptions & CspRefreshOptions;
 const refreshStock = () => [Gyos.refresh(refreshOptions), CspGyos.refresh(refreshOptions)];

@@ -11,6 +11,32 @@ import { hydrationManager } from './hydration';
  */
 const mountedScopes = new Map<HTMLElement, any>();
 
+// A cached or shared scope object can outlive a mount. Key lifetimes by host.
+const lifetimes = new WeakMap<HTMLElement, MountLifetime>();
+
+export class MountLifetime {
+	private controller?: AbortController;
+	private ended = false;
+
+	get signal(): AbortSignal {
+		if (!this.controller) {
+			this.controller = new AbortController();
+			if (this.ended) this.controller.abort();
+		}
+		return this.controller.signal;
+	}
+
+	end(): void {
+		if (this.ended) return;
+		this.ended = true;
+		this.controller?.abort();
+	}
+
+	owns(el: HTMLElement): boolean {
+		return lifetimes.get(el) === this;
+	}
+}
+
 /**
  * Cache of mounted scopes by name
  */
@@ -19,8 +45,9 @@ export const scopeCached = new Map<string, any>();
 /**
  * Register a mounted scope
  */
-export function registerMountedScope(el: HTMLElement, instance: any): void {
+export function registerMountedScope(el: HTMLElement, instance: any, lifetime: MountLifetime): void {
 	mountedScopes.set(el, instance);
+	lifetimes.set(el, lifetime);
 }
 
 /**
@@ -47,6 +74,8 @@ export function unmountScope(el: HTMLElement): void {
 	if (!instance) return;
 	// A hook may call cleanup again; each mount is disposed at most once.
 	mountedScopes.delete(el);
+	const lifetime = lifetimes.get(el);
+	lifetimes.delete(el);
 
 	// Cleanup all effects
 	if (instance.__gyos_effects__) {
@@ -61,6 +90,8 @@ export function unmountScope(el: HTMLElement): void {
 		instance.__gyos_effects__ = null;
 	}
 
+	lifetime?.end();
+
 	// Call lifecycle hook
 	if (instance.onUnmount) {
 		try {
@@ -70,11 +101,8 @@ export function unmountScope(el: HTMLElement): void {
 		}
 	}
 
-	// Clear reference on element
-	(el as any).__gyos_scope__ = null;
-
-	// Remove from registry
-	mountedScopes.delete(el);
+	// A synchronous abort listener or hook may already have remounted the host.
+	if (!mountedScopes.has(el)) (el as any).__gyos_scope__ = null;
 }
 
 /**

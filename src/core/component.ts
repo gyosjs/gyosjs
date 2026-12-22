@@ -3,8 +3,8 @@ import { effect, untrack } from '../reactivity/signal';
 import { getInjector } from './di';
 import { parseTemplate } from '../template/parser';
 import { hydrationManager, getHydrationStrategy } from './hydration';
-import { registerMountedScope, getMountedScope, getScopeFromElement, scopeCached, getAllMountedScopes } from './scope-registry';
-import { makeReactive, SCOPE_VERSION } from './reactive';
+import { MountLifetime, registerMountedScope, getMountedScope, getScopeFromElement, scopeCached, getAllMountedScopes } from './scope-registry';
+import { makeReactive, markRaw, SCOPE_VERSION } from './reactive';
 import { deepEqual, clone, DEBUG, walkerDOM, isInStructuralTemplate, hasUnsafePropertyPath, isInIgnoredTree } from '../utils/helpers';
 import { processParse, setMountFunction } from '../template/process';
 import { disposeEffects } from '../template/cleanup';
@@ -361,7 +361,19 @@ function mountScope(el: HTMLElement, scopeAttr: string): void {
  * Internal mount function
  */
 function mountScopeInternal(el: HTMLElement, definition: ScopeDefinition): void {
+	const lifetime = new MountLifetime();
+	try {
+		initializeScope(el, definition, lifetime);
+	} catch (error) {
+		// A template can fail after registration. Never dispose a newer mount.
+		if (lifetime.owns(el)) disposeEffects(el);
+		else lifetime.end();
+		throw error;
+	}
+}
 
+function initializeScope(el: HTMLElement, definition: ScopeDefinition, lifetime: MountLifetime): void {
+	const generation = cleanupGeneration(el);
 	// Create scope instance first (before context, so we can pass it to createContext)
 	let instance: any = null;
 
@@ -371,7 +383,7 @@ function mountScopeInternal(el: HTMLElement, definition: ScopeDefinition): void 
 
 	// Factories receive context before their reactive instance exists. Resolve it
 	// when an observer is registered so captured context also works in onMount.
-	const context = createContext(el, () => instance);
+	const context = createContext(el, () => instance, lifetime);
 
 	// If function component, call it now with context
 	if (typeof definition === 'function' && !instance) {
@@ -382,7 +394,12 @@ function mountScopeInternal(el: HTMLElement, definition: ScopeDefinition): void 
 	}
 
 	if (!instance || typeof instance !== 'object') {
+		lifetime.end();
 		DEBUG() && console.error('[GyosJS] Invalid scope definition for element:', el);
+		return;
+	}
+	if (cleanupGeneration(el) !== generation) {
+		lifetime.end();
 		return;
 	}
 
@@ -416,21 +433,21 @@ function mountScopeInternal(el: HTMLElement, definition: ScopeDefinition): void 
 	// Parse and bind template (portals will be processed inside *if)
 	// Pass onMount callback to be called after parsing (or after hydration triggers)
 	// Initial template expressions can call cleanup before parsing has finished.
-	registerMountedScope(el, instance);
+	registerMountedScope(el, instance, lifetime);
 	parseTemplate(el, instance, () => {
-		if (getMountedScope(el) !== instance) return;
+		if (!lifetime.owns(el)) return;
 		templateReady = true;
 		// Call lifecycle hook after template is parsed
 		if (instance.onMount) {
 			try {
-				Promise.resolve(instance.onMount.call(instance)).catch(console.error);
+				Promise.resolve(instance.onMount.call(instance, context)).catch(console.error);
 			} catch (error) {
 				console.error('[Component] Error in onMount:', error);
 			}
 		}
 	});
 
-	if (getMountedScope(el) !== instance) return;
+	if (!lifetime.owns(el)) return;
 
 	// Cache instance if g-scope-persist is set (with interpolation support)
 	getPersistKey(el, persistKey => {
@@ -456,7 +473,7 @@ function ownObserver(effects: Array<() => void> | undefined, dispose: (() => voi
 	return stop;
 }
 
-function createContext(el: HTMLElement, getInstance: () => any): ComponentContext {
+function createContext(el: HTMLElement, getInstance: () => any, lifetime: MountLifetime): ComponentContext {
 	const generation = cleanupGeneration(el);
 	const isActive = () => cleanupGeneration(el) === generation && getMountedScope(el) === getInstance();
 	const refs: Record<string, HTMLElement> = {};
@@ -472,6 +489,8 @@ function createContext(el: HTMLElement, getInstance: () => any): ComponentContex
 	});
 
 	return {
+		get signal() { return markRaw(lifetime.signal); },
+
 		inject: <T = any>(key: string): T => {
 			const injector = getInjector(el);
 			return injector.get(key);
