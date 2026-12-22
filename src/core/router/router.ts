@@ -411,6 +411,31 @@ function getHistoryFragment(entryId: string, neighbourId: string): HTMLElement |
 	return fragment?.cloneNode(true) as HTMLElement | undefined;
 }
 
+function replaceHistoryEntry(url: string, route: RouterHistoryState): string {
+	const state = (history.state || {}) as GyosHistoryState;
+	const id = ensureCurrentHistoryEntryId(false);
+	const changedRegion = Object.values(state.gyosRoutes ?? {}).some(previous =>
+		(previous.targetSelector !== null || previous.targetOutletIndex !== null) &&
+		(previous.targetSelector !== route.targetSelector || previous.targetOutletIndex !== route.targetOutletIndex)
+	);
+	if (!changedRegion) {
+		history.replaceState({ ...state, gyos: true, gyosEntryId: id }, '', url);
+		return id;
+	}
+
+	// The old partial route cannot undo a change to a different region. A fresh
+	// ID also prevents neighbours from matching their old route on the way out.
+	const nextId = createHistoryEntryId();
+	history.replaceState({ ...state, gyos: true, gyosEntryId: nextId, gyosRoutes: {} }, '', url);
+	currentHistoryEntryId = nextId;
+	scrollPositions.delete(id);
+	for (const [destination, source] of historyFragmentPairs) {
+		if (source === id || destination === id) removeHistoryFragmentPair(source, destination);
+	}
+	trimFragmentEntryIds();
+	return nextId;
+}
+
 function removeHistoryFragmentPair(sourceId: string, destinationId: string): void {
 	historyFragmentPairs.delete(destinationId);
 	for (const [id, peer] of [[sourceId, destinationId], [destinationId, sourceId]]) {
@@ -963,6 +988,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 				: null;
 			if (outgoingHistoryFragment) routerHistoryState.staticFragment = true;
 			let historyEdge: { currentEntryId: string; nextEntryId: string } | null = null;
+			let replacedEntryId: string | undefined;
 			let committedRoots: Node[] = [];
 			let modelDrafts: ReturnType<typeof captureModelDrafts>;
 			let stopTrackingDrafts: (() => void) | undefined;
@@ -979,6 +1005,17 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 				if (historyEdge) {
 					setHistoryFragment(historyEdge.nextEntryId, historyEdge.currentEntryId, target!);
 				}
+				if (replacedEntryId && context.committed) {
+					// A middle entry can be reached from either neighbour. Refresh only
+					// its existing fragments, before mount consumes template bindings.
+					const fragments = historyFragments.get(replacedEntryId);
+					if (fragments) {
+						const fragment = cloneHistoryTarget(target!);
+						if (fragment) {
+							for (const neighbour of fragments.keys()) fragments.set(neighbour, fragment);
+						} else historyFragments.delete(replacedEntryId);
+					}
+				}
 				mountWithModelDrafts(modelDrafts, () => mountAll(mountRoots.length > 0 ? mountRoots : undefined));
 			};
 
@@ -993,12 +1030,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			// partial responses whose relative sources were normalized above.
 			if (changesState) {
 				if (opts.replace) {
-					const entryId = ensureCurrentHistoryEntryId(false);
-					history.replaceState({
-						...(history.state || {}),
-						gyos: true,
-						gyosEntryId: entryId
-					}, '', targetUrl);
+					replacedEntryId = replaceHistoryEntry(targetUrl, routerHistoryState);
 				} else {
 					const currentEntryId = ensureCurrentHistoryEntryId(false);
 					const nextEntryId = createHistoryEntryId();
