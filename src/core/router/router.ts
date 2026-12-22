@@ -18,6 +18,7 @@ import { handleScroll, saveScrollPosition } from './scroll';
 import { diffNodes, rememberResourceUrls } from './diff-nodes';
 import { guardFormMount, shouldDeferToFormValidation } from '../../form/form-submission';
 import { prepareNavigationHtml } from './csp-html';
+import { createLiveSearch, type SearchRequest } from './search';
 
 export interface RouterOptions {
 	showProgress?: boolean; // Show progress bar during navigation (default: true)
@@ -73,6 +74,7 @@ interface NavigateOptions {
 	fresh?: boolean;
 	background?: boolean;
 	strictTarget?: boolean;
+	search?: SearchRequest;
 	strictSource?: boolean;
 	onEnd?: (context: NavigationContext) => void;
 	historyFragment?: HTMLElement;
@@ -187,6 +189,7 @@ let currentUrl = canonicalUrl(window.location.href, true);
 let currentHistoryEntryId = (history.state as GyosHistoryState | null)?.gyosEntryId || null;
 
 interface NavigationTransaction {
+	searchForm?: HTMLFormElement;
 	id: number;
 	controller: AbortController;
 	interval: ReturnType<typeof setInterval> | null;
@@ -199,6 +202,7 @@ interface NavigationTransaction {
 
 let activeNavigation: NavigationTransaction | null = null;
 let waitingNavigations = 0;
+let liveSearch: ReturnType<typeof createLiveSearch> | undefined;
 
 // Global progress bar instance
 let progressBar: ProgressBar | null = null;
@@ -254,6 +258,25 @@ export function startRouter(options?: RouterOptions): void {
 	document.addEventListener('mousemove', onPreloadMouseMove, true);
 	document.addEventListener('mouseleave', clearPreloadHover);
 	window.addEventListener('popstate', onPopState);
+	liveSearch = createLiveSearch({
+		busy: form => waitingNavigations > 0 || (!!activeNavigation && activeNavigation.searchForm !== form),
+		cancel(form) {
+			if (activeNavigation?.searchForm === form && !activeNavigation.committing) cancelNavigation(activeNavigation);
+		},
+		async send(search) {
+			// A slow result script can overlap several edits. Wait outside the
+			// foreground queue so those edits can still replace one another.
+			if (activeNavigation?.searchForm === search.form && activeNavigation.committing) {
+				await activeNavigation.done;
+				if (!search.current()) return;
+			}
+			void navigateRequest({
+				url: search.url, method: 'GET', search, targetSelector: search.selector,
+				changeState: true, replace: search.replace, scroll: false, fresh: true,
+				background: true, strictTarget: true, strictSource: true
+			});
+		}
+	});
 
 	if ('scrollRestoration' in history) {
 		history.scrollRestoration = 'manual';
@@ -717,12 +740,14 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			signal, status: null, committed: false, fallback: false, outcome: 'aborted' });
 	};
 	if (opts.signal?.aborted) { finishUnstarted(); return; }
-	if (opts.background && (activeNavigation || waitingNavigations > 0)) {
+	const ownSearch = opts.search && activeNavigation?.searchForm === opts.search.form;
+	if (opts.background && ((activeNavigation && !ownSearch) || waitingNavigations > 0)) {
 		const skipped = new AbortController();
 		skipped.abort();
 		finishUnstarted(skipped.signal);
 		return;
 	}
+	if (!opts.search) liveSearch?.interrupt();
 	while (activeNavigation) {
 		const previous = activeNavigation;
 		if (previous.committing) {
@@ -739,9 +764,11 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		break;
 	}
 
+	if (opts.search && !opts.search.current()) return;
 	let resolveDone!: () => void;
 	const done = new Promise<void>(resolve => { resolveDone = resolve; });
 	const transaction: NavigationTransaction = {
+		searchForm: opts.search?.form,
 		id: ++navigationSequence,
 		controller: new AbortController(),
 		interval: null,
@@ -934,6 +961,11 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		const matchedSource = opts.strictSource && opts.targetSelector
 			? doc.querySelector(opts.targetSelector)
 			: null;
+		if (opts.search && (!opts.search.current() || target !== opts.search.target || response?.redirected ||
+			!(matchedSource instanceof HTMLElement))) {
+			context.outcome = 'invalid-response';
+			return;
+		}
 		if (opts.strictSource && !(matchedSource instanceof HTMLElement) && isFullDocument(html || '')) {
 			context.outcome = 'invalid-response';
 			return; // A complete response must identify the requested region before any swap or snapshot.
@@ -981,6 +1013,10 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			transaction.committing = true;
 			runNavigationHooks(beforeSwap, targetUrl, context);
 			assertActiveNavigation(transaction);
+			if (opts.search && !opts.search.current()) {
+				context.outcome = 'aborted';
+				return;
+			}
 			// Update progress to rand 80 - 90% before swap
 			navigationProgress?.setProgress(Math.random() * 10 + 80);
 			const outgoingHistoryFragment = changesState && !opts.replace && !isFullOutletNavigation
@@ -1109,6 +1145,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 							target = committedTarget;
 							context.target = committedTarget;
 							context.committed = true;
+							if (changesState) liveSearch?.committed(opts.search);
 							navigationProgress?.reconnect();
 							committedRoots = roots;
 						}
@@ -1154,6 +1191,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		}
 
 		assertActiveNavigation(transaction);
+		if (context.outcome === 'aborted') return;
 		if (removeTriggerAfterCommit && context.outcome !== 'http-error' && opts.trigger instanceof HTMLElement && opts.trigger.isConnected) {
 			disposeEffects(opts.trigger);
 			opts.trigger.remove();
@@ -1161,6 +1199,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		if (hasTargetSpinner) hideTargetSpinner(transaction.spinner);
 		transaction.spinner = null;
 		context.outcome ??= 'success';
+		if (opts.popstate && context.committed) liveSearch?.restore(target);
 		runNavigationHooks(afterNavigate, targetUrl, context);
 		log('[GyosRouter] navigated to', targetUrl);
 		currentUrl = changesState
@@ -1325,6 +1364,7 @@ function clearPreloadHover(): void {
 }
 
 function onSubmit(event: Event): void {
+	if (event.target instanceof HTMLFormElement && liveSearch?.submit(event, event.target)) return;
 	if (event.defaultPrevented) return;
 
 	const form = event.target as HTMLFormElement | null;
@@ -1356,6 +1396,7 @@ function onSubmit(event: Event): void {
 }
 
 function onPopState(event: PopStateEvent): void {
+	liveSearch?.interrupt();
 	const url = window.location.href;
 	const sourceEntryId = currentHistoryEntryId;
 	const destinationState = (event.state || {}) as GyosHistoryState;
@@ -1400,6 +1441,8 @@ function onPopState(event: PopStateEvent): void {
 }
 
 function resetRouterState(): void {
+	liveSearch?.dispose();
+	liveSearch = undefined;
 	document.removeEventListener('click', onClick);
 	document.removeEventListener('submit', onSubmit);
 	document.removeEventListener('mouseover', onMouseOverCapture, true);
