@@ -10,21 +10,23 @@ import { queueReactiveEffect } from './effect-queue';
 import { ensureModelPropertyOwner } from './scope-chain';
 
 interface PendingDraft {
+    value: string;
+    deadline: number;
+    type: string;
+}
+
+interface ModelDraft {
     scope: any;
     attribute: string;
     expression: string;
     type: string;
-    value: string;
-    deadline: number;
-}
-
-interface ModelDraft extends PendingDraft {
     owner: Element;
-    editedAt?: number;
+    debounceMs: number;
+    edit?: PendingDraft;
     selection?: { start: number; end: number; direction: 'forward' | 'backward' | 'none' };
 }
 
-const pendingDrafts = new Map<HTMLElement, PendingDraft>();
+const pendingDrafts = new WeakMap<HTMLElement, PendingDraft>();
 const pendingUpdates = new WeakMap<Element, () => void>();
 const radioModels = new WeakMap<HTMLElement, () => void>();
 
@@ -42,7 +44,8 @@ function writeControl(input: HTMLInputElement, value: unknown): void {
     const text = value == null ? '' : String(value);
     if (input.value !== text) input.value = text;
 }
-let restoringDrafts: Map<HTMLElement, ModelDraft> | undefined;
+type ModelDrafts = WeakMap<HTMLElement, ModelDraft>;
+let restoringDrafts: ModelDrafts | undefined;
 
 export function flushFormModels(form: HTMLFormElement): void {
     batch(() => {
@@ -50,40 +53,47 @@ export function flushFormModels(form: HTMLFormElement): void {
     });
 }
 
-export function captureModelDrafts(target: HTMLElement): Map<HTMLElement, ModelDraft> | undefined {
-    if (pendingDrafts.size === 0) return;
-    const captured = new Map<HTMLElement, ModelDraft>();
-    for (const [element, draft] of pendingDrafts) {
-        if (!target.contains(element)) continue;
-        const owner = element.closest('[g-scope]');
-        // Only transfer edits within a scope that lives outside the swap.
-        const field = element as HTMLInputElement | HTMLTextAreaElement;
-        if (!owner || target.contains(owner) || field.type !== draft.type || field.value !== draft.value) continue;
-        const selection = field.ownerDocument.activeElement === field && field.selectionStart !== null && field.selectionEnd !== null
-            ? { start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection ?? 'none' }
-            : undefined;
-        captured.set(element, { ...draft, owner, selection });
-    }
-    return captured;
+// Reuse the synchronous cleanup walk. A field with no pending value can still
+// receive its first keystroke before the committed markup is mounted again.
+interface DraftCapture {
+    target: HTMLElement;
+    owner: Element;
+    fields?: ModelDrafts;
+}
+let capturing: DraftCapture | undefined;
+
+export function captureModelDrafts(target: HTMLElement, cleanup: () => void): ModelDrafts | undefined {
+    const previous = capturing;
+    const owner = target.closest('[g-scope]');
+    // Only a scope outside the swap can survive it.
+    const capture: DraftCapture | undefined = owner && owner !== target ? { target, owner } : undefined;
+    capturing = capture;
+    try { cleanup(); }
+    finally { capturing = previous; }
+    return capture?.fields;
+}
+
+function isDraftField(field: HTMLElement): field is HTMLInputElement | HTMLTextAreaElement {
+    return field instanceof HTMLTextAreaElement ||
+        (field instanceof HTMLInputElement && !['radio', 'checkbox', 'file'].includes(field.type));
 }
 
 // The swap removes model listeners before awaiting incoming scripts. Record
 // actual input events in that gap, ignoring writes made by the morph itself.
-export function trackDraftEdits(target: HTMLElement, drafts: Map<HTMLElement, ModelDraft> | undefined): (() => void) | undefined {
-    if (!drafts?.size) return;
+export function trackDraftEdits(target: HTMLElement, drafts: ModelDrafts | undefined): (() => void) | undefined {
+    if (!drafts) return;
     const record = (event: Event) => {
         const field = event.target as HTMLInputElement;
         const draft = drafts.get(field);
         if (!draft || field.type !== draft.type) return;
-        draft.value = field.value;
-        draft.editedAt = Date.now();
+        draft.edit = { type: field.type, value: field.value, deadline: Date.now() + draft.debounceMs };
         draft.selection = undefined;
     };
     target.addEventListener('input', record, true);
     return () => target.removeEventListener('input', record, true);
 }
 
-export function mountWithModelDrafts(drafts: Map<HTMLElement, ModelDraft> | undefined, mount: () => void): void {
+export function mountWithModelDrafts(drafts: ModelDrafts | undefined, mount: () => void): void {
     const previous = restoringDrafts;
     restoringDrafts = drafts;
     try { mount(); }
@@ -217,8 +227,8 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
     const draft = capturedDraft && capturedDraft.scope === currentScope && capturedDraft.owner === element.closest('[g-scope]')
         && capturedDraft.attribute === modelAttr.name && capturedDraft.expression === expr && capturedDraft.type === inputElement.type
         ? capturedDraft : undefined;
-    if (draft) {
-        if (inputElement.value !== draft.value) inputElement.value = draft.value;
+    if (draft?.edit) {
+        if (inputElement.value !== draft.edit.value) inputElement.value = draft.edit.value;
         if (draft.selection && inputElement.ownerDocument.activeElement === inputElement && (
             inputElement.selectionStart !== draft.selection.start || inputElement.selectionEnd !== draft.selection.end ||
             inputElement.selectionDirection !== draft.selection.direction
@@ -239,9 +249,8 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
         if (hasDebounce) {
             clearTimeout(timeoutId);
             const due = deadline ?? Date.now() + debounceMs;
-            if (typeof rawValue === 'string' && (element instanceof HTMLTextAreaElement ||
-                (element instanceof HTMLInputElement && !['radio', 'checkbox', 'file'].includes(element.type)))) {
-                pendingDrafts.set(element, { scope: currentScope, attribute: modelAttr.name, expression: expr, type: inputElement.type, value: rawValue, deadline: due });
+            if (typeof rawValue === 'string' && isDraftField(element)) {
+                pendingDrafts.set(element, { type: inputElement.type, value: rawValue, deadline: due });
             }
             const commit = () => {
                 clearTimeout(timeoutId);
@@ -282,6 +291,20 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
     }
 
     const cleanupInput = () => {
+        if (capturing && isDraftField(element) && capturing.target.contains(element) &&
+            element.closest('[g-scope]') === capturing.owner) {
+            const pending = pendingDrafts.get(element);
+            const edit = pending?.type === element.type && pending.value === element.value ? pending : undefined;
+            const selection = edit && element.ownerDocument.activeElement === element &&
+                element.selectionStart !== null && element.selectionEnd !== null
+                ? { start: element.selectionStart, end: element.selectionEnd, direction: element.selectionDirection ?? 'none' }
+                : undefined;
+            capturing.fields ??= new WeakMap();
+            capturing.fields.set(element, {
+                scope: currentScope, owner: capturing.owner, type: element.type, attribute: modelAttr.name,
+                expression: expr, debounceMs: hasDebounce ? debounceMs : 0, edit, selection
+            });
+        }
         options?.disconnect();
         radioModels.delete(element);
 		inputElement.removeEventListener('input', eventInput);
@@ -293,7 +316,7 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
 		}
 	};
 
-    if (draft) debouncedUpdate(draft.value, draft.editedAt === undefined ? draft.deadline : draft.editedAt + debounceMs);
+    if (draft?.edit) debouncedUpdate(draft.edit.value, draft.edit.deadline);
 
     // Update view when model changes
     queueReactiveEffect(element, () => {

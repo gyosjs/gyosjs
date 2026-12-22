@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Preserve the first text edit made while a partial morph waits for scripts, including when the refresh is canceled after commit. Reuse the edit only for the same control, binding and surviving scope.
+
 ## [0.6.8] - 2026-12-22
 
 ### Fixed

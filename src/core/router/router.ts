@@ -984,8 +984,8 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			if (destructiveSwap) {
 				transaction.persistedFocus = trackPersistedFocus(target!);
 				detachPersist(target!);
-				if (swapMode === 'morph') modelDrafts = captureModelDrafts(target!);
-				cleanupTarget(target!);
+				if (swapMode === 'morph') modelDrafts = captureModelDrafts(target!, () => cleanupTarget(target!));
+				else cleanupTarget(target!);
 			}
 
 			// Page scripts should observe the destination URL, including scripts in
