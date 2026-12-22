@@ -440,9 +440,22 @@ function mountScopeInternal(el: HTMLElement, definition: ScopeDefinition): void 
 	});
 }
 
-/**
- * Create component context
- */
+// A manually stopped observer should not retain its closure or deep snapshot
+// in a long-lived component until the next unmount.
+function ownObserver(effects: Array<() => void> | undefined, dispose: (() => void) | undefined): () => void {
+	function stop() {
+		if (!effects || !dispose) return;
+		const index = effects.indexOf(stop);
+		if (index !== -1) effects.splice(index, 1);
+		const cleanup = dispose;
+		effects = undefined;
+		dispose = undefined;
+		cleanup();
+	}
+	effects!.push(stop);
+	return stop;
+}
+
 function createContext(el: HTMLElement, getInstance: () => any): ComponentContext {
 	const generation = cleanupGeneration(el);
 	const isActive = () => cleanupGeneration(el) === generation && getMountedScope(el) === getInstance();
@@ -562,6 +575,7 @@ function createContext(el: HTMLElement, getInstance: () => any): ComponentContex
 
 			const stopWatching = () => {
 				active = false;
+				previousValue = undefined;
 				clearTimeout(timeoutId);
 				timeoutId = undefined;
 				watchEffect();
@@ -569,13 +583,7 @@ function createContext(el: HTMLElement, getInstance: () => any): ComponentContex
 
 			// Store cleanup for unmount
 			if (!isActive()) { stopWatching(); return stopWatching; }
-			if (!instance.__gyos_effects__) {
-				instance.__gyos_effects__ = [];
-			}
-			instance.__gyos_effects__.push(stopWatching);
-
-			// Return unwatch function
-			return stopWatching;
+			return ownObserver(instance.__gyos_effects__ ??= [], stopWatching);
 		},
 
 		$effect: (fn: () => void | (() => void)) => {
@@ -590,14 +598,7 @@ function createContext(el: HTMLElement, getInstance: () => any): ComponentContex
 			const dispose = effect(fn);
 			if (!isActive()) { dispose(); return dispose; }
 
-			// Auto track for cleanup
-			if (!instance.__gyos_effects__) {
-				instance.__gyos_effects__ = [];
-			}
-			instance.__gyos_effects__.push(dispose);
-
-			// Return dispose function
-			return dispose;
+			return ownObserver(instance.__gyos_effects__ ??= [], dispose);
 		}
 	};
 }

@@ -50,7 +50,8 @@ export function unmountScope(el: HTMLElement): void {
 
 	// Cleanup all effects
 	if (instance.__gyos_effects__) {
-		instance.__gyos_effects__.forEach((cleanup: () => void) => {
+		// A cleanup can stop another observer in the same scope.
+		instance.__gyos_effects__.splice(0).forEach((cleanup: () => void) => {
 			try {
 				cleanup();
 			} catch (error) {
