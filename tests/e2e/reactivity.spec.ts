@@ -1,6 +1,41 @@
 import { expect, test } from '@playwright/test';
 
 for (const build of ['standard', 'csp']) {
+	test(`${build} cancels a deferred scope effect when a nested batch is followed by cleanup`, async ({ page }) => {
+		if (build === 'csp') await page.goto('/csp.html');
+		else {
+			await page.setContent('<!doctype html><html><body></body></html>');
+			await page.addScriptTag({ path: 'dist/gyos.auto.min.js' });
+		}
+		const result = await page.evaluate(async () => {
+			const G = (window as any).Gyos;
+			const trigger = G.signal(0), value = G.signal(0);
+			const doubled = G.computed(() => value() * 2);
+			const seen: number[] = [], cleanups: number[] = [];
+			const stop = trigger.subscribe(() => G.batch(() => value(2)));
+			const root = document.createElement('section');
+			root.setAttribute('g-scope', 'BatchCleanup');
+			document.body.appendChild(root);
+			G.scope('BatchCleanup', () => ({
+				onMount() {
+					this.$effect(() => {
+						const n = doubled();
+						seen.push(n);
+						if (n === 4) G.batch(() => value(3));
+						return () => { cleanups.push(n); };
+					});
+				}
+			}));
+			G.mount(root);
+			G.batch(() => { trigger(1); value(1); });
+			G.cleanup(root, true);
+			stop();
+			await Promise.resolve();
+			return { seen, cleanups, value: doubled() };
+		});
+		expect(result).toEqual({ seen: [0, 4], cleanups: [0, 4], value: 6 });
+	});
+
 	test(`${build} updates membership and sparse array bindings without replacing the container`, async ({ page }) => {
 		if (build === 'csp') await page.goto('/csp.html');
 		else {

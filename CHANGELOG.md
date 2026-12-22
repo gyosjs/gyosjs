@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep a self-write deferred when a nested batch has already delivered a pending effect or subscription. Disposing it before the next microtask now cancels that follow-up.
+- Schedule one microtask per pending flush so additional subscribers and repeated writes do not bring follow-up notifications forward.
+- Avoid repeatedly propagating the same invalidation through shared computed dependencies in a batch. Reads during the batch still reflect all writes so far.
+
 ## [0.6.7] - 2026-12-22
 
 ### Fixed
