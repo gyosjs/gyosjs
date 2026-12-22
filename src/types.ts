@@ -36,7 +36,7 @@ export interface Computed<T = any> {
  */
 export interface Scope {
 	[key: string]: any;
-	onMount?(): void | Promise<void>;
+	onMount?(context: ComponentContext): void | Promise<void>;
 	onUnmount?(): void;
 	onUpdate?(): void;
 }
@@ -48,6 +48,8 @@ export type ScopeDefinition = Scope | ScopeFactory;
  * Component context
  */
 export interface ComponentContext {
+	/** Native cancellation for this mount. Aborted before onUnmount. */
+	readonly signal: AbortSignal;
 	inject<T = any>(key: string): T;
 	provide(key: string, value: any): void;
 	$refs: Record<string, HTMLElement>;

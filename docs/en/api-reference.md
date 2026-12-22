@@ -84,7 +84,7 @@ Use the browser's find command on this page when you already know the API name.
 | Group | Available syntax and APIs |
 | --- | --- |
 | Scope | `g-scope`, `g-scope-persist`, `gd-*`, `gm-*`, `Gyos.scope`, `mount`, `mountAll`, `mountTree`, `cleanup`, `mountedScopes` |
-| Scope context | `$refs`, `$watch`, `$effect`, `$emit`, `$on`, `$provide`, `$inject`, `onMount`, `onUpdate`, `onUnmount` |
+| Scope context | `ctx.signal`, `$refs`, `$watch`, `$effect`, `$emit`, `$on`, `$provide`, `$inject`, `onMount`, `onUpdate`, `onUnmount` |
 | Text and attributes | `{expression}`, pipes with `\|`, `:class`, `:style`, safe generic `:attribute` bindings, ARIA/data attributes, and form metadata |
 | Structural | `*if`, `*elseif`, `*else`, `*for`, `g-key`, `*switch`, `*case`, `*default`, `*await`, `*pending`, `*then`, `*catch` |
 | Directives | `g-show`, `g-text`, `g-html`, `g-ref`, `g-static`, `g-ignore`, `g-transition`, `g-portal`, `g-hydrate`, `g-reveal`, `g-provide`, `g-cloak`, `g-focus`, `g-tooltip`, `g-on`, `g-markdown`, `g-form`, `g-validate`, `g-errors`, `g-submit` |
@@ -147,7 +147,7 @@ Gyos.scope('ProductForm', () => ({
 
 The factory runs once per mount. `gd-*` values from that element are applied to the returned object before it becomes reactive, so server-rendered values can initialize each route independently.
 
-The factory argument is the component context, not the mounted `HTMLElement`. It exposes `$refs`, `$watch`, `$effect`, `$emit`, `$on`, `inject`, and `provide`; do not read `dataset`, `classList`, or other DOM properties from it. If the scope needs DOM access, use a `g-ref` reference.
+The factory receives a component context with `signal`, `$refs`, `$watch`, `$effect`, `$emit`, `$on`, `inject`, and `provide`. To access DOM properties such as `dataset` or `classList`, use a `g-ref` reference.
 
 ```js
 Gyos.scope('BookingWizard', (context) => ({
@@ -302,6 +302,25 @@ Gyos.scope('SearchBox', {
 > **Since 0.5.5:** deep snapshots preserve cycles/shared references in objects and arrays and compare `Map`/`Set` contents, including iteration order. Native `map.set()`, `set.add()` and `date.setTime()` do not trigger reactivity; replace the field (for example, `this.items = new Set([...this.items, next])`). This does not make arbitrary native/class instances deeply observable.
 
 > **Fixed in 0.5.3:** Version 0.5.2 cannot attach `$watch` or `$effect` in factory scopes, including calls through the factory context. Template reactivity is unaffected. On 0.5.2, use `Gyos.effect()` in `onMount` with explicit disposal in `onUnmount` if needed. With the fix, register scope observers after the factory returns, normally in `onMount`; they are bound to that mount and disposed by scope cleanup.
+
+### Cancel work with `ctx.signal` (unreleased)
+
+The scope factory and `onMount(ctx)` receive the same context for that mount. Its read-only `signal` is a native `AbortSignal`, created on first access. Gyos aborts it before calling `onUnmount()`. Existing zero-argument hooks still work.
+
+```js
+Gyos.scope('WindowSize', () => ({
+  width: 0,
+  onMount(ctx) {
+    const measure = () => { this.width = window.innerWidth }
+    measure()
+    window.addEventListener('resize', measure, { signal: ctx.signal })
+  }
+}))
+```
+
+Pass the same signal to `fetch(url, { signal: ctx.signal })`. Handle cancellation in your catch block and check `ctx.signal.aborted` before applying late results. A newer request in the same mount still needs its own cancellation policy. Navigation hooks receive a separate signal for that visit. Use `Gyos.signal()` for reactive state.
+
+An island kept alive by `g-persist` retains its signal. With `g-scope-persist`, a cached instance can mount again without rerunning the factory. Read the new signal in `onMount(ctx)` each time. The previous context remains aborted.
 
 ### `g-scope-persist`
 
