@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Recheck edited fields and cross-field rules before approving an asynchronous form submission. Cancel replay if the original submit button is no longer available.
+- Apply pending debounced models from the validated form before calling its `g-submit` method.
+- Dispose nested scopes and effects when `g-errors` replaces their content.
+- Keep edits made to a pending text draft while a partial morph waits for incoming scripts.
+- Apply incoming values to untouched checkboxes, radio buttons and single selects with implicit defaults during a morph.
+
 ## [0.6.6] - 2026-12-18
 
 ### Fixed

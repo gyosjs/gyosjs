@@ -5,6 +5,8 @@
 import { effect, signal } from '../reactivity/signal';
 import type { Signal } from '../types';
 import { validate } from './validator';
+import { flushFormModels } from '../template/model';
+import { disposeNode } from '../template/cleanup';
 import { hasUnsafePropertyPath, isInIgnoredTree } from '../utils/helpers';
 import {
     approveNextFormSubmission,
@@ -28,7 +30,12 @@ interface FormState {
 }
 
 const formStates = new WeakMap<HTMLFormElement, FormState>();
-const formValidators = new WeakMap<HTMLFormElement, Array<() => Promise<void>>>();
+type Values = Record<string, string>;
+interface FieldValidator {
+    run: (values: Values) => Promise<void>;
+    current: (values: Values) => boolean;
+}
+const formValidators = new WeakMap<HTMLFormElement, FieldValidator[]>();
 const validationFieldKey = Symbol('gyos.validation-field');
 
 function getFieldName(el: Element): string {
@@ -56,6 +63,21 @@ function getControlValue(
         return getFieldName(candidate) === fieldName;
     });
     return checked?.value ?? '';
+}
+
+function readValues(form: HTMLFormElement): Values {
+    const values: Values = Object.create(null);
+    for (const input of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input, textarea, select')) {
+        if (isInIgnoredTree(input)) continue;
+        const name = getFieldName(input);
+        if (name) values[name] = getControlValue(input, form);
+    }
+    return values;
+}
+
+function sameValues(previous: Values, next: Values): boolean {
+    const keys = Object.keys(previous);
+    return keys.length === Object.keys(next).length && keys.every(key => previous[key] === next[key]);
 }
 
 /**
@@ -118,7 +140,11 @@ export function processFormDirective(form: HTMLFormElement, scope: any): void {
     registerValidatedForm(form);
     let active = true;
 
-    // Create validateAll function
+    const fieldsAreCurrent = () => {
+        const values = readValues(form);
+        return (formValidators.get(form) || []).every(field => field.current(values));
+    };
+
     const validateAll = async (): Promise<boolean> => {
         while (active) {
             const validators = [...(formValidators.get(form) || [])];
@@ -129,18 +155,24 @@ export function processFormDirective(form: HTMLFormElement, scope: any): void {
 
             state.touched.value = touchedObj;
 
-            // Run all validators in parallel.
-            await Promise.all(validators.map(validator => validator()));
-            if (!active) return false;
-
-            // Structural changes can replace fields while validation is in flight.
-            const current = formValidators.get(form) || [];
-            if (current.length !== validators.length || current.some((validator, index) => validator !== validators[index])) {
-                continue;
+            // A fast field can change after its own check has finished, while
+            // another validator is still waiting. Only rerun affected checks.
+            let pending = validators;
+            let values = readValues(form);
+            while (true) {
+                await Promise.all(pending.map(field => field.run(values)));
+                if (!active) return false;
+                const current = formValidators.get(form) || [];
+                if (current.length !== validators.length || current.some((field, index) => field !== validators[index])) {
+                    break; // Restart with the new controls and touch them too.
+                }
+                values = readValues(form);
+                pending = validators.filter(field => !field.current(values));
+                if (pending.length === 0) {
+                    updateFormState(state);
+                    return !state.$invalid.value;
+                }
             }
-
-            updateFormState(state);
-            return !state.$invalid.value;
         }
         return false;
     };
@@ -188,7 +220,7 @@ export function processFormDirective(form: HTMLFormElement, scope: any): void {
         try {
             const isValid = await validateAll();
 
-            if (!active || !isValid) return;
+            if (!active || !isValid || !fieldsAreCurrent()) return;
 
             const submitMethod = form.getAttribute('g-submit');
 
@@ -204,7 +236,10 @@ export function processFormDirective(form: HTMLFormElement, scope: any): void {
                 replayTimer = setTimeout(() => {
                     replayScheduled = false;
                     replayTimer = undefined;
-                    if (!active) return;
+                    if (!active || state.$invalid.value || !fieldsAreCurrent()) return;
+                    // Never fall back to another button's action or method.
+                    if (submitter && (submitter.form !== form || submitter.disabled ||
+                        (submitter.type !== 'submit' && submitter.type !== 'image'))) return;
 
                     approveNextFormSubmission(form);
                     replayingSubmission = true;
@@ -225,7 +260,8 @@ export function processFormDirective(form: HTMLFormElement, scope: any): void {
             // Trigger custom submit handler if exists
             const submitHandler = (scope as any)[submitMethod];
             if (typeof submitHandler === 'function') {
-                submitHandler.call(scope);
+                flushFormModels(form);
+                if (active) submitHandler.call(scope);
             }
         } finally {
             validatingSubmission = false;
@@ -286,27 +322,23 @@ export function processValidateDirective(el: HTMLElement): void {
     let latestValidation: Promise<void> = Promise.resolve();
     // Each control publishes only its newest result. validateAll also waits for
     // a newer validation that superseded the request it originally started.
-    const runValidation = async () => {
+    let completed = -1;
+    let checkedValue: string;
+    let checkedContext: Values | undefined;
+    const runValidation = async (values: Values) => {
         if (!active) return;
         const request = ++generation;
         const value = getControlValue(el, form);
 
-        // Get form context for validators that need it (like 'same')
-        const formData: Record<string, any> = {};
-        const formInputs = form.querySelectorAll('input, textarea, select');
-        formInputs.forEach(input => {
-            if (isInIgnoredTree(input)) return;
-            if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement) {
-                const fieldName = getFieldName(input);
-                if (fieldName) {
-                    formData[fieldName] = getControlValue(input, form);
-                }
-            }
-        });
-
+        // Rules like same(password) and custom cross-field validators consume
+        // the form snapshot. Independent validators only depend on their value.
+        let context: Values | undefined;
         let error: string | null;
         try {
-            error = await validate(value, rules, { form: formData, field: modelAttr });
+            error = await validate(value, rules, {
+                field: modelAttr,
+                get form() { return context ??= { ...values }; }
+            });
         } catch (cause) {
             console.error('[GyosJS] Field validation failed:', cause);
             error = 'Validation failed. Please try again.';
@@ -316,6 +348,9 @@ export function processValidateDirective(el: HTMLElement): void {
         // Input may have changed while its debounce timer has not fired yet.
         // A submit must validate the current value before publishing approval.
         if (value !== getControlValue(el, form)) { await validateField(); return; }
+        completed = request;
+        checkedValue = value;
+        checkedContext = context ? values : undefined;
 
         // Update errors - only if changed
         const currentErrors = state.errors.value;
@@ -327,10 +362,10 @@ export function processValidateDirective(el: HTMLElement): void {
             updateFormState(state);
         }
     };
-    const validateField = () => {
+    const validateField = (values = readValues(form)) => {
         clearTimeout(timeout);
         timeout = undefined;
-        latestValidation = runValidation();
+        latestValidation = runValidation(values);
         return latestValidation;
     };
 
@@ -338,7 +373,12 @@ export function processValidateDirective(el: HTMLElement): void {
     if (!formValidators.has(form)) {
         formValidators.set(form, []);
     }
-    formValidators.get(form)!.push(validateField);
+    const field: FieldValidator = {
+        run: validateField,
+        current: values => completed === generation && checkedValue === getControlValue(el, form)
+            && (!checkedContext || sameValues(checkedContext, values))
+    };
+    formValidators.get(form)!.push(field);
 
     // Mark as touched on blur
     const blurListener = () => {
@@ -371,7 +411,7 @@ export function processValidateDirective(el: HTMLElement): void {
         generation++;
         delete (el as any)[validationFieldKey];
         const validators = formValidators.get(form);
-        const index = validators?.indexOf(validateField) ?? -1;
+        const index = validators?.indexOf(field) ?? -1;
         if (index !== -1) validators!.splice(index, 1);
         const sharesField = Array.from(form.querySelectorAll('input, textarea, select'))
             .some(control => (control as any)[validationFieldKey] === modelAttr);
@@ -413,6 +453,7 @@ export function processErrorsDirective(el: HTMLElement): void {
         const dispose = effect(() => {
             const errors = state.errors.value;
 			const errorEntries = Object.entries(errors).filter(([_, error]) => error !== null);
+            Array.from(el.childNodes).forEach(child => disposeNode(child));
 			el.replaceChildren(...errorEntries.map(([field, error]) => {
 				const row = document.createElement('div');
 				const label = document.createElement('strong');
@@ -433,6 +474,7 @@ export function processErrorsDirective(el: HTMLElement): void {
             const errors = state.errors.value;
             const error = errors[fieldName];
 
+            Array.from(el.childNodes).forEach(child => disposeNode(child));
             if (error) {
                 el.textContent = error;
                 el.style.display = '';

@@ -2,7 +2,7 @@
  * Two-Way Binding (g-model)
  * Handles form input binding with optional modifiers (debounce, number, trim, etc.)
  */
-import { isSignal, unref } from '../reactivity/signal';
+import { batch, isSignal, unref } from '../reactivity/signal';
 import { evaluateExpression } from './expression';
 import { getScopeFromElement } from '../core/scope-registry';
 import { DEBUG, hasUnsafePropertyPath, isInIgnoredTree, isInStaticParent } from '../utils/helpers';
@@ -20,11 +20,19 @@ interface PendingDraft {
 
 interface ModelDraft extends PendingDraft {
     owner: Element;
+    editedAt?: number;
     selection?: { start: number; end: number; direction: 'forward' | 'backward' | 'none' };
 }
 
 const pendingDrafts = new Map<HTMLElement, PendingDraft>();
+const pendingUpdates = new WeakMap<Element, () => void>();
 let restoringDrafts: Map<HTMLElement, ModelDraft> | undefined;
+
+export function flushFormModels(form: HTMLFormElement): void {
+    batch(() => {
+        for (const control of Array.from(form.elements)) pendingUpdates.get(control)?.();
+    });
+}
 
 export function captureModelDrafts(target: HTMLElement): Map<HTMLElement, ModelDraft> | undefined {
     if (pendingDrafts.size === 0) return;
@@ -41,6 +49,22 @@ export function captureModelDrafts(target: HTMLElement): Map<HTMLElement, ModelD
         captured.set(element, { ...draft, owner, selection });
     }
     return captured;
+}
+
+// The swap removes model listeners before awaiting incoming scripts. Record
+// actual input events in that gap, ignoring writes made by the morph itself.
+export function trackDraftEdits(target: HTMLElement, drafts: Map<HTMLElement, ModelDraft> | undefined): (() => void) | undefined {
+    if (!drafts?.size) return;
+    const record = (event: Event) => {
+        const field = event.target as HTMLInputElement;
+        const draft = drafts.get(field);
+        if (!draft || field.type !== draft.type) return;
+        draft.value = field.value;
+        draft.editedAt = Date.now();
+        draft.selection = undefined;
+    };
+    target.addEventListener('input', record, true);
+    return () => target.removeEventListener('input', record, true);
 }
 
 export function mountWithModelDrafts(drafts: Map<HTMLElement, ModelDraft> | undefined, mount: () => void): void {
@@ -207,11 +231,16 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
                 (element instanceof HTMLInputElement && !['radio', 'checkbox', 'file'].includes(element.type)))) {
                 pendingDrafts.set(element, { scope: currentScope, attribute: modelAttr.name, expression: expr, type: inputElement.type, value: rawValue, deadline: due });
             }
-            timeoutId = setTimeout(() => {
+            const commit = () => {
+                clearTimeout(timeoutId);
+                pendingUpdates.delete(element);
                 pendingDrafts.delete(element);
                 timeoutId = undefined;
+                if (inputElement.type === 'radio' && !inputElement.checked) return;
                 setProperty(currentScope, expr, value);
-            }, Math.max(0, due - Date.now()));
+            };
+            pendingUpdates.set(element, commit);
+            timeoutId = setTimeout(commit, Math.max(0, due - Date.now()));
         } else {
             setProperty(currentScope, expr, value);
         }
@@ -229,6 +258,7 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
 
     const cleanupInput = () => {
 		inputElement.removeEventListener('input', eventInput);
+		pendingUpdates.delete(element);
 		pendingDrafts.delete(element);
 		if (timeoutId) {
 			clearTimeout(timeoutId);
@@ -236,7 +266,7 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
 		}
 	};
 
-    if (draft) debouncedUpdate(draft.value, draft.deadline);
+    if (draft) debouncedUpdate(draft.value, draft.editedAt === undefined ? draft.deadline : draft.editedAt + debounceMs);
 
     // Update view when model changes
     let preservingDraft = !!draft;

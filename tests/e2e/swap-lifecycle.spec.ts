@@ -3,6 +3,44 @@ import { expect, test } from '@playwright/test';
 const base = '/swap-lifecycle';
 const bundle = '/gyos-dist/gyos.csp.auto.min.js';
 
+test('partial morph keeps later input while an incoming script delays remount', async ({ page }) => {
+	const editor = '<section id="editor"><input id="draft" g-model.debounce.500="query" value="server"></section>';
+	let release!: () => void;
+	const gate = new Promise<void>(resolve => { release = resolve; });
+	await page.route('**/draft-delay.js', async route => {
+		await gate;
+		await route.fulfill({ contentType: 'application/javascript', body: 'void 0' });
+	});
+	await page.route('**/draft-late', route => route.fulfill({
+		contentType: 'text/html',
+		body: route.request().isNavigationRequest()
+			? `<!doctype html><head><script src="${bundle}"></script></head><body g-boost><main g-outlet g-scope="{ query: 'server' }">${editor}<output>{query}</output></main></body>`
+			: editor.replace('</section>', '<script src="/draft-delay.js"></script></section>')
+	}));
+	await page.goto('/draft-late');
+	await expect(page.locator('output')).toHaveText('server');
+	await page.clock.install();
+	await page.clock.pauseAt(new Date(Date.now() + 60_000));
+	const input = page.locator('#draft');
+	await input.fill('first');
+	await page.clock.runFor(100);
+	const loading = page.waitForRequest('**/draft-delay.js');
+	await page.evaluate(() => {
+		(window as any).pendingRefresh = (window as any).Gyos.refresh({ target: '#editor', swap: 'morph', background: true });
+	});
+	await loading;
+	await input.pressSequentially('-second');
+	await expect(input).toHaveValue('first-second');
+	await page.clock.runFor(150);
+	release();
+	expect(await page.evaluate(async () => (await (window as any).pendingRefresh).outcome)).toBe('success');
+	await expect(input).toHaveValue('first-second');
+	await page.clock.runFor(349);
+	await expect(page.locator('output')).toHaveText('server');
+	await page.clock.runFor(1);
+	await expect(page.locator('output')).toHaveText('first-second');
+});
+
 test('background partial morph retains a focused debounced text draft', async ({ page }) => {
 	const editor = '<section id="editor"><input id="draft" g-model.debounce.500="query" value="server"></section>';
 	await page.route('**/draft-form', route => route.fulfill({
