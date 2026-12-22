@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Stop forwarding updates from detached object fields and removed array entries while preserving live aliases, moved rows and shared children.
+- Keep unkeyed inputs mounted during row edits and only recalculate keyed placement when the list or key dependencies change.
+- Track key enumeration independently from nested values. Respect changes to enumerability and array truncation that stops at a locked index.
+- Release stopped scope watchers and effects, including retained deep snapshots. Use weak parent links where available so a shared row can outlive its old store.
 - Keep a self-write deferred when a nested batch has already delivered a pending effect or subscription. Disposing it before the next microtask now cancels that follow-up.
 - Schedule one microtask per pending flush so additional subscribers and repeated writes do not bring follow-up notifications forward.
 - Avoid repeatedly propagating the same invalidation through shared computed dependencies in a batch. Reads during the batch still reflect all writes so far.

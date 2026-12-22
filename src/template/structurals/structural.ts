@@ -15,7 +15,7 @@ import {
 import { isInIgnoredTree, isInStaticTree } from '../../utils/helpers';
 import { queueReactiveEffect } from '../effect-queue';
 import { signal, untrack } from '../../reactivity/signal';
-import { getScopeVersion } from '../../core/reactive';
+import { getListVersion } from '../../core/reactive';
 import { unmountChildScopes } from '../../core/scope-registry';
 import { placeKeyedRows } from './keyed-placement';
 
@@ -168,9 +168,7 @@ export function processForDirective(element: HTMLElement, currentScope: any): vo
 
 		if (!Array.isArray(list)) return;
 
-		// Track structural changes via shared scope version (length/index mutations bump it)
-		const version = getScopeVersion(list);
-		const versionValue = version ? version.value : undefined;
+		const versionValue = getListVersion(list);
 
 		// Skip if nothing structurally changed (same list ref and same version)
 		if (!hasKey && list === prevListRef && versionValue === prevVersionValue) {
@@ -179,11 +177,12 @@ export function processForDirective(element: HTMLElement, currentScope: any): vo
 		prevListRef = list;
 		prevVersionValue = versionValue;
 
-		// Avoid subscribing this effect to every item/index while diffing
+		// Only the key expression and the list structure affect keyed placement.
+		const keys = keyExpr ? collectKeys(list, itemVar, keyExpr, currentScope) : null;
 		untrack(() => {
-			if (hasKey) {
+			if (keys) {
 				// Key-based diffing
-				processForWithKeys(placeholder, template, list, itemVar, keyExpr!, currentScope, prevItemsMap);
+				processForWithKeys(placeholder, template, list, itemVar, keys, currentScope, prevItemsMap);
 			} else {
 				// Simple re-render (no diffing)
 				processForSimple(placeholder, end, template, list, itemVar, currentScope);
@@ -192,29 +191,31 @@ export function processForDirective(element: HTMLElement, currentScope: any): vo
 	});
 }
 
-/**
- * Process *for with key-based diffing
- */
+function collectKeys(list: any[], itemVar: string, expr: string, parent: any): Map<any, number> {
+	const [item, index = '$index'] = itemVar.split(',').map(name => name.trim());
+	const keys = new Map<any, number>();
+	// Temporary key evaluation needs no per-row signal. Reading the array here
+	// would duplicate getListVersion's subscription for every individual index.
+	const scope = untrack(() => inheritScope({ [item]: undefined, [index]: 0 }, parent));
+	const length = untrack(() => list.length);
+	for (let i = 0; i < length; i++) {
+		if (!untrack(() => i in list)) continue;
+		scope[item] = untrack(() => list[i]);
+		scope[index] = i;
+		keys.set(evaluateExpression(expr, scope, false), i);
+	}
+	return keys;
+}
+
 function processForWithKeys(
 	placeholder: Comment,
 	template: HTMLElement,
 	list: any[],
 	itemVar: string,
-	keyExpr: string,
+	newItemsMap: Map<any, number>,
 	currentScope: any,
 	prevItemsMap: Map<any, { element: HTMLElement; scope: any }>
 ): void {
-	const newItemsMap = new Map<any, any>();
-	const orderedKeys: any[] = [];
-
-	// Build new items map
-	list.forEach((_, index) => {
-		const tempScope = createChildScope(currentScope, itemVar, list, index);
-		const key = evaluateExpression(keyExpr, tempScope, false);
-		newItemsMap.set(key, { index });
-		orderedKeys.push(key);
-	});
-
 	// Remove items not in new map
 	const toRemove: Array<{ key: any; data: { element: HTMLElement; scope: any } }> = [];
 	prevItemsMap.forEach((data, key) => {
@@ -249,9 +250,7 @@ function processForWithKeys(
 	// Add/reorder items immediately (parallel with remove animations)
 	let lastPlacedNode: Node = placeholder;
 	const rows: HTMLElement[] = [];
-	orderedKeys.forEach((key) => {
-		const newItemData = newItemsMap.get(key)!;
-		const { index } = newItemData;
+	newItemsMap.forEach((index, key) => {
 		let itemElement: HTMLElement;
 
 		if (prevItemsMap.has(key)) {

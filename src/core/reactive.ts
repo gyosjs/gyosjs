@@ -1,3 +1,4 @@
+/// <reference lib="es2021.weakref" />
 import { signal, hasCurrentEffect, isSignal, isComputed, PresenceTracker } from "../reactivity/signal";
 import { Signal } from "../types";
 import { DEBUG } from "../utils/helpers";
@@ -6,10 +7,24 @@ const storeCache = new WeakMap<object, any>();
 const reactiveProxies = new WeakSet<object>();
 const fieldSignals = new WeakMap<object, Map<PropertyKey, Signal<any>>>();
 const scopeVersionMap = new WeakMap<object, Signal<number>>();
-const parentVersionMap = new WeakMap<object, Set<Signal<number>>>();
-const versionParents = new WeakMap<Signal<number>, Set<Signal<number>>>();
+// A child may be held under several keys of the same parent.
+const childVersions = new WeakMap<object, Map<string, Signal<number>>>();
+type ParentRef = Pick<WeakRef<Signal<number>>, 'deref'>;
+const parentRefs = new WeakMap<Signal<number>, ParentRef>();
+const versionParents = new WeakMap<Signal<number>, Map<ParentRef, number>>();
+const listVersions = new WeakMap<object, Signal<number>>();
 
 export const SCOPE_VERSION = Symbol.for("gyos_scope_version");
+
+// A row may outlive every array or store that used to contain it.
+function parentRef(version: Signal<number>): ParentRef {
+    let ref = parentRefs.get(version);
+    if (!ref) {
+        ref = typeof WeakRef === 'function' ? new WeakRef(version) : { deref: () => version };
+        parentRefs.set(version, ref);
+    }
+    return ref;
+}
 
 function bumpScopeVersion(target: object) {
     const version = ensureVersion(target);
@@ -21,7 +36,11 @@ function bumpScopeVersion(target: object) {
         ver.update(value => value + 1);
         const parents = versionParents.get(ver);
         if (parents) {
-            parents.forEach(parentVer => bumpSignal(parentVer));
+            parents.forEach((_, ref) => {
+                const parent = ref.deref();
+                if (parent) bumpSignal(parent);
+                else parents.delete(ref);
+            });
         }
     };
 
@@ -121,22 +140,30 @@ function ensureVersion(target: object): Signal<number> {
     return ver;
 }
 
-function linkParentVersion(child: object, parentVersion: Signal<number>): void {
-    const childVersion = ensureVersion(child);
-
-    let parents = parentVersionMap.get(child);
-    if (!parents) {
-        parents = new Set();
-        parentVersionMap.set(child, parents);
+function setChildVersion(target: object, key: string, next?: Signal<number>): void {
+    const parent = scopeVersionMap.get(target);
+    if (!parent) return;
+    let children = childVersions.get(target);
+    const old = children?.get(key);
+    if (old === next) return;
+    const ref = parentRef(parent);
+    if (old) {
+        const parents = versionParents.get(old)!;
+        const count = parents.get(ref)!;
+        if (count === 1) parents.delete(ref);
+        else parents.set(ref, count - 1);
+        children!.delete(key);
     }
-    parents.add(parentVersion);
+    if (!next) return;
+    if (!children) childVersions.set(target, children = new Map());
+    children.set(key, next);
+    let parents = versionParents.get(next);
+    if (!parents) versionParents.set(next, parents = new Map());
+    parents.set(ref, (parents.get(ref) ?? 0) + 1);
+}
 
-    let versionParentsSet = versionParents.get(childVersion);
-    if (!versionParentsSet) {
-        versionParentsSet = new Set();
-        versionParents.set(childVersion, versionParentsSet);
-    }
-    versionParentsSet.add(parentVersion);
+function isArrayIndex(key: string): boolean {
+    return /^(0|[1-9]\d*)$/.test(key) && Number(key) < 4294967295;
 }
 
 // Array [[DefineOwnProperty]] can change length or remove indices without
@@ -149,10 +176,13 @@ function syncArrayFields(target: object, previousLength: number | undefined): vo
     signals?.get('length')?.update(() => array.length);
     if (array.length < previousLength) {
         signals?.forEach((sig, key) => {
-            if (typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key)
+            if (typeof key === 'string' && isArrayIndex(key)
                 && Number(key) >= array.length && Number(key) < previousLength) {
                 sig.update(() => Reflect.get(target, key));
             }
+        });
+        childVersions.get(target)?.forEach((_, key) => {
+            if (isArrayIndex(key) && Number(key) >= array.length) setChildVersion(target, key);
         });
     }
 }
@@ -180,6 +210,15 @@ export function reactive<T extends object>(raw: T): T {
 
     let proxy: any;
     let presence: PresenceTracker | undefined;
+    let keysVersion: Signal<number> | undefined;
+
+    function changed(key: string, keysChanged: boolean): void {
+        if (keysChanged) keysVersion?.update(n => n + 1);
+        if (Array.isArray(raw) && (key === 'length' || isArrayIndex(key))) {
+            listVersions.get(proxy)?.update(n => n + 1);
+        }
+        bumpScopeVersion(raw);
+    }
 
     proxy = new Proxy(raw, {
         has(target, key) {
@@ -257,13 +296,8 @@ export function reactive<T extends object>(raw: T): T {
 
             // object / array (non-store) → touch sig để track, rồi reactive sâu
             if (value && typeof value === "object" && !isBuiltInObject(value)) {
-                const parentVersion = scopeVersionMap.get(target);
-                if (!scopeVersionMap.has(value)) {
-                    ensureVersion(value);
-                }
-                if (parentVersion) {
-                    linkParentVersion(value, parentVersion);
-                }
+                const childVersion = ensureVersion(value);
+                if (!isShallowObject(target)) setChildVersion(target, key, childVersion);
                 if (shouldTrack) {
                     const sig = existingSig || getFieldSignal(target, key, value);
                     sig.value; // track dep trên field này (vd storeCart.items)
@@ -299,25 +333,13 @@ export function reactive<T extends object>(raw: T): T {
                 return ok;
             }
 
-            // capture old value BEFORE write to detect real changes
-            const oldValue = (target as any)[key];
-
-            const ok = Reflect.set(target, key, value, receiver);
-            if (!ok) return false;
-
-            // mọi thứ còn lại → có signal field
-            const sig = getFieldSignal(target, key, value);
-
-            if (!Object.is(oldValue, value)) {
-                sig.value = value;
-                bumpScopeVersion(target);
-            }
-
-            return true;
+            // Data writes with this proxy as receiver go through defineProperty.
+            // Notify there once, after the actual outcome is known.
+            return Reflect.set(target, key, value, receiver);
         },
 
         ownKeys(target) {
-			ensureVersion(target).value;
+            if (hasCurrentEffect()) (keysVersion ??= signal(0)).value;
             const extensible = Reflect.isExtensible(target);
             return Reflect.ownKeys(target).filter(key => !isReservedKey(key)
                 || !extensible || !Reflect.getOwnPropertyDescriptor(target, key)!.configurable);
@@ -338,11 +360,10 @@ export function reactive<T extends object>(raw: T): T {
             const ok = Reflect.deleteProperty(target, key);
 
             if (ok && hadKey) {
+                setChildVersion(target, key);
                 presence?.changed();
-                const sig = getFieldSignal(target, key, undefined);
-                // set undefined để notify watcher đang subcribe field đó
-                sig.value = undefined;
-                bumpScopeVersion(target);
+                fieldSignals.get(target)?.get(key)?.update(() => undefined);
+                changed(key, true);
             }
 
             return ok;
@@ -353,36 +374,40 @@ export function reactive<T extends object>(raw: T): T {
                 return Reflect.defineProperty(target, key, descriptor);
             }
             const oldDesc = Object.getOwnPropertyDescriptor(target, key);
-            const oldValue = oldDesc && "value" in oldDesc ? oldDesc.value : undefined;
-            const newValue = "value" in descriptor ? descriptor.value : oldValue;
             const previousLength = Array.isArray(target) ? target.length : undefined;
             const ok = Reflect.defineProperty(target, key, descriptor);
             syncArrayFields(target, previousLength);
             // ArraySetLength may remove indices even when a locked index
             // prevents the requested truncation from fully succeeding.
-            if (previousLength !== undefined && (target as unknown[]).length < previousLength) presence?.changed();
+            if (previousLength !== undefined && (target as unknown[]).length < previousLength) {
+                presence?.changed();
+                changed(key, true);
+                return ok;
+            }
             if (!ok) return false;
             if (!oldDesc) presence?.changed();
-
-            if ('value' in descriptor) {
-                const sig = getFieldSignal(target, key, descriptor.value);
-                sig.value = descriptor.value;
-
-                if (!(oldDesc && Object.is(oldValue, newValue))) {
-                    bumpScopeVersion(target);
-                }
+            const keysChanged = !oldDesc || ('enumerable' in descriptor && oldDesc.enumerable !== descriptor.enumerable);
+            const accessorChanged = ('get' in descriptor && descriptor.get !== oldDesc?.get)
+                || ('set' in descriptor && descriptor.set !== oldDesc?.set);
+            const value = previousLength !== undefined && key === 'length' ? (target as unknown[]).length : descriptor.value;
+            const valueChanged = 'value' in descriptor && (!oldDesc || !('value' in oldDesc) || !Object.is(oldDesc.value, value));
+            if (valueChanged || accessorChanged) {
+                // A shift, splice or direct assignment can move an already observed
+                // proxy without reading it again through the destination property.
+                const next = value && typeof value === 'object' && !isStoreObject(value)
+                    && !isRawObject(value) && !isShallowObject(target) ? scopeVersionMap.get(value) : undefined;
+                setChildVersion(target, key, next);
+                fieldSignals.get(target)?.get(key)?.update(() => value);
             }
+            if (keysChanged || valueChanged || accessorChanged) changed(key, keysChanged);
 
             return true;
         },
 
     });
 
-    // Preserve shared scope version on proxy (needed for structural effects)
-    const existingVersion = scopeVersionMap.get(raw);
-    if (existingVersion) {
-        scopeVersionMap.set(proxy, existingVersion);
-    }
+    // Array methods can put the proxy itself under a different parent.
+    scopeVersionMap.set(proxy, ensureVersion(raw));
 
     reactiveProxies.add(proxy);
     storeCache.set(raw, proxy);
@@ -408,10 +433,11 @@ export function makeReactive<T extends object>(source: T): T {
 }
 
 /**
- * Internal helper to read the shared scope version for any reactive object/array.
- * Allows structural renderers to depend on list-level changes without subscribing
- * to every item/index signal.
+ * Track list membership and order independently of edits inside a row.
  */
-export function getScopeVersion(target: any): Signal<number> | undefined {
-    return scopeVersionMap.get(target);
+export function getListVersion(list: any[]): number | undefined {
+    if (!reactiveProxies.has(list)) return;
+    let version = listVersions.get(list);
+    if (!version) listVersions.set(list, version = signal(0));
+    return version.value;
 }
