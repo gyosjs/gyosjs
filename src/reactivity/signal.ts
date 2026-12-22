@@ -183,32 +183,45 @@ let effectDepth = 0;
 /**
  * Effect queue to prevent infinite loops
  */
-const effectQueue = new Set<() => void>();
+let effectQueue = new Set<Observer>();
+let flushScheduled = false;
 let isFlushingQueue = false;
+// A nested batch may settle an observer still waiting in an outer snapshot.
+const pendingDrains: Set<Observer>[] = [];
+
+function scheduleFlush(): void {
+	if (flushScheduled || isFlushingQueue || effectDepth || !effectQueue.size) return;
+	flushScheduled = true;
+	queueMicrotask(flushEffectQueue);
+}
 
 /**
  * Flush effect queue
  */
 function flushEffectQueue() {
+	flushScheduled = false;
 	if (effectQueue.size === 0 || isFlushingQueue) return;
 
 	isFlushingQueue = true;
-	const effects = Array.from(effectQueue);
-	effectQueue.clear();
-
-	effects.forEach(fn => {
-		if (!runningEffects.has(fn)) {
-			try {
-				fn();
-			} catch (error) {
-				console.error('[Signal] Error in queued effect:', error);
+	const effects = effectQueue;
+	effectQueue = new Set();
+	pendingDrains.push(effects);
+	try {
+		for (const fn of effects) {
+			if (!runningEffects.has(fn)) {
+				try {
+					fn();
+				} catch (error) {
+					console.error('[Signal] Error in queued effect:', error);
+				}
 			}
 		}
-	});
-
-	isFlushingQueue = false;
-	// A plain subscribe callback can enqueue more work without entering effect().
-	if (effectQueue.size > 0) queueMicrotask(flushEffectQueue);
+	} finally {
+		pendingDrains.pop();
+		isFlushingQueue = false;
+		// Writes during delivery belong to a subsequent microtask.
+		scheduleFlush();
+	}
 }
 
 /**
@@ -217,16 +230,15 @@ function flushEffectQueue() {
  */
 function queueEffect(effect: () => void) {
 	effectQueue.add(effect);
-	if (!isFlushingQueue && effectDepth === 0) {
-		queueMicrotask(flushEffectQueue);
-	}
+	scheduleFlush();
 }
 
 /**
  * Effects to run after batch
  */
-let batchedEffects = new Set<() => void>();
+let batchedEffects = new Set<Observer>();
 let isBatching = false;
+let batchId = 0;
 
 /**
  * Create a reactive signal
@@ -429,6 +441,7 @@ export function computed<T>(fn: () => T): Computed<T> {
 	let isFirstRun = true;
 	let computing = false;
 	let checkedVersion = -1;
+	let invalidatedInBatch = -1;
 	const dependencies = new Set<Set<Observer>>();
 	const versions = new Map<ReactiveSource, number>();
 	const subscribers = new ComputedSubscribers(() => {
@@ -448,7 +461,9 @@ export function computed<T>(fn: () => T): Computed<T> {
 	const invalidate: Observer = () => {
 		// A later batched write must also move already queued consumers into
 		// the batch, even when an earlier ordinary write dirtied this cache.
-		if (isDirty && !isBatching) return;
+		// Shared paths only propagate once until a read refreshes this node.
+		if (isDirty && (!isBatching || invalidatedInBatch === batchId)) return;
+		if (isBatching) invalidatedInBatch = batchId;
 		isDirty = true;
 		notifySubscribers(subscribers);
 	};
@@ -659,9 +674,7 @@ export function effect(fn: () => void | (() => void)): () => void {
 			runningEffects.delete(execute);
 
 			// Flush queue when we're back to top level
-			if (effectDepth === 0 && effectQueue.size > 0) {
-				queueMicrotask(flushEffectQueue);
-			}
+			scheduleFlush();
 		}
 	};
 
@@ -734,7 +747,7 @@ export function batch(fn: () => void): void {
 	}
 
 	isBatching = true;
-	batchedEffects.clear();
+	batchId++;
 
 	try {
 		fn();
@@ -744,14 +757,23 @@ export function batch(fn: () => void): void {
 	} finally {
 		isBatching = false;
 
-		// Run all batched effects
-		const effects = Array.from(batchedEffects);
-		batchedEffects.clear();
-		effects.forEach(effect => {
+		if (batchedEffects.size) flushBatch();
+	}
+}
+
+function flushBatch(): void {
+	const effects = batchedEffects;
+	batchedEffects = new Set();
+	pendingDrains.push(effects);
+	try {
+		for (const effect of effects) {
+			// Claim the pending notification before invoking user code. A later
+			// self-write must not be delivered by a stale outer iteration.
+			for (let i = 0; i < pendingDrains.length - 1; i++) pendingDrains[i].delete(effect);
 			// A running effect can only observe this write after it unwinds.
 			if (runningEffects.has(effect)) {
 				queueEffect(effect);
-				return;
+				continue;
 			}
 			// This batch also settles any earlier queued write to this observer.
 			effectQueue.delete(effect);
@@ -760,7 +782,9 @@ export function batch(fn: () => void): void {
 			} catch (error) {
 				console.error('[Batch] Error in batched effect:', error);
 			}
-		});
+		}
+	} finally {
+		pendingDrains.pop();
 	}
 }
 
