@@ -3,7 +3,7 @@
  * Handles template string interpolation in text nodes
  */
 import { interpolate } from './expression';
-import { getScopeFromElement } from '../core/scope-registry';
+import { belongsToAnotherScope, getScopeFromElement } from '../core/scope-registry';
 import { queueReactiveEffect } from './effect-queue';
 import { isInIgnoredTree } from '../utils/helpers';
 
@@ -20,8 +20,7 @@ function shouldSkipTextNode(node: Node, root: HTMLElement, scope?: any): boolean
 		parent = parent.parentElement;
 	}
 	if (scope !== undefined && node.parentElement) {
-		const owner = getScopeFromElement(node.parentElement);
-		if (owner && owner !== scope) return true;
+		if (belongsToAnotherScope(node.parentElement, scope)) return true;
 	}
 	return false;
 }

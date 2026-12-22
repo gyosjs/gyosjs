@@ -48,6 +48,10 @@ const globalContainer = new Container();
  */
 const elementContainers = new WeakMap<HTMLElement, Container>();
 
+export function releaseInjector(node: Node): void {
+	elementContainers.delete(node as HTMLElement);
+}
+
 /**
  * Get or create injector for element
  */

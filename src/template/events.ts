@@ -1,4 +1,4 @@
-import { getScopeFromElement } from '../core/scope-registry';
+import { belongsToAnotherScope, getScopeFromElement } from '../core/scope-registry';
 import { isInIgnoredTree, isInStaticTree, walkerDOM } from '../utils/helpers';
 import { batch } from '../reactivity/signal';
 import { expressionRuntime } from '../runtime/evaluator';
@@ -196,8 +196,7 @@ export function processEvents(el: HTMLElement, scope: any): void {
     elementsToProcess.forEach(element => {
         // Skip if inside g-static parent (double check)
         if (isInStaticTree(element)) return;
-		const ownerScope = getScopeFromElement(element as HTMLElement);
-		if (ownerScope && ownerScope !== scope) return;
+		if (belongsToAnotherScope(element, scope)) return;
 
         const attrs = Array.from((element as HTMLElement).attributes);
 

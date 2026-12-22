@@ -3,6 +3,30 @@ import { expect, test } from '@playwright/test';
 const base = '/swap-lifecycle';
 const bundle = '/gyos-dist/gyos.csp.auto.min.js';
 
+test('a morph reuses DOM nodes but reads the new provider on remount', async ({ page }) => {
+	const panel = `<section id="panel" g-provide='{"theme":"dark"}'><article g-scope="Theme"><output>{theme}</output></article></section>`;
+	await page.route('**/theme-form', route => route.fulfill({
+		contentType: 'text/html; charset=utf-8',
+		body: route.request().isNavigationRequest()
+			? `<!doctype html><head><meta charset="utf-8"><script src="${bundle}"></script></head><body g-boost><main g-outlet></main></body>`
+			: panel.replace('dark', 'light')
+	}));
+	await page.goto('/theme-form');
+	await page.evaluate(html => {
+		const G = (window as any).Gyos;
+		G.scope('Theme', (ctx: any) => ({ theme: ctx.inject('theme') }));
+		document.querySelector('main')!.innerHTML = html;
+		G.mountAll();
+	}, panel);
+	await expect(page.locator('output')).toHaveText('dark');
+	expect(await page.evaluate(async () => {
+		const root = document.querySelector('#panel'), child = document.querySelector('article');
+		const { outcome } = await (window as any).Gyos.refresh({ target: '#panel', swap: 'morph', background: true });
+		return [outcome, root === document.querySelector('#panel'), child === document.querySelector('article')];
+	})).toEqual(['success', true, true]);
+	await expect(page.locator('output')).toHaveText('light');
+});
+
 test('partial morph keeps later input while an incoming script delays remount', async ({ page }) => {
 	const editor = '<section id="editor"><input id="draft" g-model.debounce.500="query" value="server"></section>';
 	let release!: () => void;

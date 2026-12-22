@@ -3,6 +3,7 @@
  */
 
 import { portalDestroy } from '../core/portal';
+import { releaseInjector } from '../core/di';
 import { unmountScope } from '../core/scope-registry';
 import { untrack } from '../reactivity/signal';
 import { invalidateLifetime } from './lifetime';
@@ -51,6 +52,7 @@ function disposeNodeInternal(element: Node, removeElement = false): void {
 
     // Recursively dispose effects on all descendants
     children.forEach(child => disposeNode(child));
+    releaseInjector(element);
 
     // Restore a portal to its placeholder before removing the owning tree.
     portalDestroy(element as HTMLElement);

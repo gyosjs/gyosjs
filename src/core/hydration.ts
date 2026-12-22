@@ -32,6 +32,10 @@ class HydrationManager {
 	private intersectionObserver?: IntersectionObserver;
 	private pending = new WeakSet<HTMLElement>();
 
+	isPending(el: HTMLElement): boolean {
+		return this.pending.has(el);
+	}
+
 	/**
 	 * Setup hydration for element based on strategy
 	 * 

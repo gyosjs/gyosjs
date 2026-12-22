@@ -13,7 +13,7 @@ import { evaluateExpression } from '../template/expression';
 import { expressionRuntime } from '../runtime/evaluator';
 
 // Inject mount function into process.ts to handle nested scopes in structural directives
-setMountFunction(mount);
+setMountFunction(mountDeclaredScopes);
 
 /**
  * Registry of all scopes
@@ -89,16 +89,24 @@ export function mountAll(root?: HTMLElement | Iterable<HTMLElement>): void {
 	diagnoseUnscopedReveals(document.body);
 }
 
-export function mountTree(el: HTMLElement): void {
-	if (isInIgnoredTree(el) || !document.body.contains(el)) return;
-	const hasAutoScope = (element: HTMLElement): boolean =>
-		Array.from(element.attributes).some(attribute => attribute.name.startsWith('gd-') || attribute.name.startsWith('gm-'));
-	const candidates = [el, ...walkerDOM(el, element => !isInIgnoredTree(element), NodeFilter.FILTER_REJECT)]
-		.filter(element => element.hasAttribute('g-scope') || hasAutoScope(element));
+function declaresScope(element: Element): boolean {
+	if (element.hasAttribute('g-scope')) return true;
+	for (const name of element.getAttributeNames()) {
+		if (name.startsWith('gd-') || name.startsWith('gm-')) return true;
+	}
+	return false;
+}
 
+function mountDeclaredScopes(elements: HTMLElement[]): void {
+	const candidates = elements.filter(declaresScope);
 	// Child scopes own their subtree before an existing parent scope parses the insertion.
 	candidates.sort((a, b) => getDepth(b) - getDepth(a));
 	candidates.forEach(element => !isInStructuralTemplate(element) && mount(element));
+}
+
+export function mountTree(el: HTMLElement): void {
+	if (isInIgnoredTree(el) || !document.body.contains(el)) return;
+	mountDeclaredScopes([el, ...walkerDOM(el, element => !isInIgnoredTree(element), NodeFilter.FILTER_REJECT)]);
 	diagnoseUnscopedReveals(el);
 
 	if (getMountedScope(el)) return;
@@ -222,6 +230,13 @@ function parseAutoScope(el: HTMLElement): Scope {
 	return definition;
 }
 
+function belongsToChild(root: HTMLElement, node: Element): boolean {
+	for (let child: Element | null = node; child && child !== root; child = child.parentElement) {
+		if (getMountedScope(child as HTMLElement) || hydrationManager.isPending(child as HTMLElement) || declaresScope(child)) return true;
+	}
+	return false;
+}
+
 function autoBindModelProp(el: HTMLElement, scope: Scope): void {
 	const walker = walkerDOM(el, node => {
 		const attrs = node.getAttributeNames();
@@ -230,7 +245,7 @@ function autoBindModelProp(el: HTMLElement, scope: Scope): void {
 	const radioDefaults = new Map<string, string | number>();
 
 	for (const node of walker) {
-		if (isInIgnoredTree(node)) continue;
+		if (isInIgnoredTree(node) || belongsToChild(el, node)) continue;
 		const attrs = node.attributes;
 		const modelAttr = Array.from(attrs).find(attr => attr.name.startsWith('g-model'));
 		if (!modelAttr) continue;
@@ -322,7 +337,7 @@ function handleDefinition(el: HTMLElement, scopeAttr: string): ScopeDefinition {
  */
 function mountScope(el: HTMLElement, scopeAttr: string): void {
 	// Check if already mounted
-	if (getMountedScope(el)) {
+	if (getMountedScope(el) || hydrationManager.isPending(el)) {
 		return;
 	}
 
@@ -430,13 +445,13 @@ function mountScopeInternal(el: HTMLElement, definition: ScopeDefinition): void 
  */
 function createContext(el: HTMLElement, getInstance: () => any): ComponentContext {
 	const generation = cleanupGeneration(el);
-	const isActive = () => cleanupGeneration(el) === generation;
+	const isActive = () => cleanupGeneration(el) === generation && getMountedScope(el) === getInstance();
 	const refs: Record<string, HTMLElement> = {};
 	const events = new Map<string, Set<Function>>();
 
 	// Find all refs within this scope only
 	el.querySelectorAll('[g-ref]').forEach(refEl => {
-		if (isInIgnoredTree(refEl) || (refEl.closest('[g-scope]') || el) !== el) return;
+		if (isInIgnoredTree(refEl) || isInStructuralTemplate(refEl) || belongsToChild(el, refEl)) return;
 		const refName = refEl.getAttribute('g-ref');
 		if (refName && !hasUnsafePropertyPath(refName)) {
 			refs[refName] = refEl as HTMLElement;
@@ -484,13 +499,13 @@ function createContext(el: HTMLElement, getInstance: () => any): ComponentContex
 		},
 
 		$watch: (key: string, handler: Function, options: WatchOptions = {}) => {
-			if (!isActive()) return () => {};
 			// Watch a reactive property for changes (supports nested paths like 'xxx.count')
 			const instance = getInstance();
 			if (!instance) {
 				DEBUG() && console.warn('[Component] $watch called before instance created');
 				return () => { };
 			}
+			if (!isActive()) return () => {};
 
 			const { immediate = false, deep = false, debounce = 0 } = options;
 
@@ -564,13 +579,13 @@ function createContext(el: HTMLElement, getInstance: () => any): ComponentContex
 		},
 
 		$effect: (fn: () => void | (() => void)) => {
-			if (!isActive()) return () => {};
 			// Shorthand for effect with auto cleanup on unmount
 			const instance = getInstance();
 			if (!instance) {
 				DEBUG() && console.warn('[Component] $effect called before instance created');
 				return () => { };
 			}
+			if (!isActive()) return () => {};
 
 			const dispose = effect(fn);
 			if (!isActive()) { dispose(); return dispose; }
