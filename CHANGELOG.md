@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Revalidate updated form controls after a partial swap finishes mounting. Cancel a pending submission if its button changes purpose, and block early submissions of incoming `g-form` elements while their scripts load.
 - Preserve the first text edit made while a partial morph waits for scripts, including when the refresh is canceled after commit. Reuse the edit only for the same control, binding and surviving scope.
 
 ## [0.6.8] - 2026-12-22

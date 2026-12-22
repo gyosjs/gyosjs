@@ -1,5 +1,31 @@
+import { isInIgnoredTree } from '../utils/helpers';
+
 const managedForms = new WeakSet<HTMLFormElement>();
 const approvedSubmissions = new WeakSet<HTMLFormElement>();
+const pendingMounts = new WeakMap<HTMLFormElement, Promise<void>>();
+
+export function pendingFormMount(form: HTMLFormElement): Promise<void> | undefined {
+	return pendingMounts.get(form);
+}
+
+// During script loading a surviving form has only part of its validator list.
+// Newly inserted forms have no submit listener at all until they mount.
+export function guardFormMount(target: HTMLElement, roots: Node[], done: Promise<void>): () => void {
+	const owner = target.closest('form');
+	if (owner && managedForms.has(owner)) pendingMounts.set(owner, done);
+	const blockUnmounted = (event: Event) => {
+		const form = event.target;
+		if (!(form instanceof HTMLFormElement) || !form.hasAttribute('g-form') || managedForms.has(form) ||
+			!roots.some(root => root.contains(form)) || isInIgnoredTree(form)) return;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+	};
+	target.addEventListener('submit', blockUnmounted, true);
+	return () => {
+		target.removeEventListener('submit', blockUnmounted, true);
+		if (owner && pendingMounts.get(owner) === done) pendingMounts.delete(owner);
+	};
+}
 
 // Coordinates the form capture validator with the Router's document listener
 // without exposing state on application elements.

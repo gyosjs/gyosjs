@@ -13,6 +13,52 @@ function mount(fields: string, definition = {}) {
 afterEach(() => { Gyos.cleanup(); document.body.innerHTML = ''; vi.useRealTimers(); });
 
 describe('form lifecycle audit', () => {
+  it.each(['value', 'name', 'formaction', 'formmethod', 'formtarget', 'formenctype', 'fieldset', 'handler'])(
+    'cancels a scheduled replay after a change to %s and permits a fresh submit', async attribute => {
+      vi.useFakeTimers();
+      const save = vi.fn();
+      mount('<fieldset><button name="intent" value="save">Save</button></fieldset>', { save });
+      const form = document.querySelector('form')!;
+      const button = form.querySelector('button')!;
+      const replay = vi.spyOn(form, 'requestSubmit').mockImplementation(() => {});
+      const submit = () => form.dispatchEvent(new SubmitEvent('submit', { cancelable: true, submitter: button }));
+      submit();
+      await flush();
+      if (attribute === 'fieldset') form.querySelector('fieldset')!.disabled = true;
+      else if (attribute === 'handler') form.setAttribute('g-submit', 'save');
+      else button.setAttribute(attribute, 'changed');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(replay).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+      form.querySelector('fieldset')!.disabled = false;
+      submit();
+      await vi.advanceTimersByTimeAsync(0);
+      if (attribute === 'handler') expect(save).toHaveBeenCalledTimes(1);
+      else expect(replay).toHaveBeenCalledExactlyOnceWith(button);
+    }
+  );
+
+  it('does not call a different g-submit handler after an async validation', async () => {
+    let release!: (valid: true) => void;
+    const gate = new Promise<true>(resolve => { release = resolve; });
+    Gyos.validator('auditIntent', () => gate);
+    const save = vi.fn(), publish = vi.fn();
+    mount('<input name="title" g-validate="auditIntent"><button>Save</button>', { save, publish });
+    const form = document.querySelector('form')!;
+    const button = form.querySelector('button')!;
+    form.setAttribute('g-submit', 'save');
+    const submit = () => form.dispatchEvent(new SubmitEvent('submit', { cancelable: true, submitter: button }));
+    submit();
+    form.setAttribute('g-submit', 'publish');
+    release(true);
+    await flush();
+    expect(save).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+    submit();
+    await flush();
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['', 'email'])('disposes nested scopes replaced by g-errors="%s"', async field => {
     const source = Gyos.signal(0);
     const observed = vi.fn();

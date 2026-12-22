@@ -16,7 +16,7 @@ import { detachPersist, mergePersistIntoLive, trackPersistedFocus } from './pers
 import { performSwap } from './swap';
 import { handleScroll, saveScrollPosition } from './scroll';
 import { diffNodes, rememberResourceUrls } from './diff-nodes';
-import { shouldDeferToFormValidation } from '../../form/form-submission';
+import { guardFormMount, shouldDeferToFormValidation } from '../../form/form-submission';
 import { prepareNavigationHtml } from './csp-html';
 
 export interface RouterOptions {
@@ -966,6 +966,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			let committedRoots: Node[] = [];
 			let modelDrafts: ReturnType<typeof captureModelDrafts>;
 			let stopTrackingDrafts: (() => void) | undefined;
+			let releaseForms: (() => void) | undefined;
 			let finalized = false;
 			const finalizeCommit = () => {
 				if (finalized) return;
@@ -1071,6 +1072,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 						assertActiveNavigation(transaction);
 						},
 						onCommitted: (committedTarget, roots) => {
+							releaseForms = guardFormMount(committedTarget, roots, transaction.done);
 							stopTrackingDrafts = trackDraftEdits(committedTarget, modelDrafts);
 							target = committedTarget;
 							context.target = committedTarget;
@@ -1089,7 +1091,8 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			} finally {
 				// A popstate can abort pending scripts after the DOM has already swapped.
 				// Always reconnect persisted islands and mount the committed DOM first.
-				finalizeCommit();
+				try { finalizeCommit(); }
+				finally { releaseForms?.(); }
 			}
 
 			// Handle scroll after mount scopes

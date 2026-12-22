@@ -11,6 +11,7 @@ import { hasUnsafePropertyPath, isInIgnoredTree } from '../utils/helpers';
 import {
     approveNextFormSubmission,
     cancelApprovedFormSubmission,
+    pendingFormMount,
     registerValidatedForm,
     unregisterValidatedForm
 } from './form-submission';
@@ -37,6 +38,16 @@ interface FieldValidator {
 }
 const formValidators = new WeakMap<HTMLFormElement, FieldValidator[]>();
 const validationFieldKey = Symbol('gyos.validation-field');
+
+// A keyed morph may reuse the clicked button for a different operation.
+// Compare the effective submission attributes as well as element identity.
+function submissionIntent(form: HTMLFormElement, button?: HTMLButtonElement | HTMLInputElement): string {
+    const override = (name: string) => button?.getAttribute('form' + name) ?? form.getAttribute(name);
+    return JSON.stringify([
+        button?.name, button?.value, button?.type, button?.formNoValidate,
+        override('action'), override('method'), override('target'), override('enctype')
+    ]);
+}
 
 function getFieldName(el: Element): string {
     const storedName = (el as any)[validationFieldKey];
@@ -141,12 +152,18 @@ export function processFormDirective(form: HTMLFormElement, scope: any): void {
     let active = true;
 
     const fieldsAreCurrent = () => {
+        if (pendingFormMount(form)) return false;
         const values = readValues(form);
         return (formValidators.get(form) || []).every(field => field.current(values));
     };
 
     const validateAll = async (): Promise<boolean> => {
         while (active) {
+            const mounting = pendingFormMount(form);
+            if (mounting) {
+                await mounting;
+                continue;
+            }
             const validators = [...(formValidators.get(form) || [])];
             const touchedObj = { ...state.touched.value };
             Object.keys(touchedObj).forEach(fieldName => {
@@ -162,6 +179,7 @@ export function processFormDirective(form: HTMLFormElement, scope: any): void {
             while (true) {
                 await Promise.all(pending.map(field => field.run(values)));
                 if (!active) return false;
+                if (pendingFormMount(form)) break;
                 const current = formValidators.get(form) || [];
                 if (current.length !== validators.length || current.some((field, index) => field !== validators[index])) {
                     break; // Restart with the new controls and touch them too.
@@ -218,28 +236,28 @@ export function processFormDirective(form: HTMLFormElement, scope: any): void {
         validatingSubmission = true;
 
         try {
+            const submitMethod = form.getAttribute('g-submit');
+            const submitter = typeof SubmitEvent !== 'undefined' && e instanceof SubmitEvent && (
+                e.submitter instanceof HTMLButtonElement || e.submitter instanceof HTMLInputElement
+            ) ? e.submitter : undefined;
+            const intent = submissionIntent(form, submitter);
+            const sameSubmission = () => form.getAttribute('g-submit') === submitMethod &&
+                submissionIntent(form, submitter) === intent &&
+                (!submitter || (submitter.form === form && !submitter.matches(':disabled') &&
+                    (submitter.type === 'submit' || submitter.type === 'image')));
             const isValid = await validateAll();
 
-            if (!active || !isValid || !fieldsAreCurrent()) return;
-
-            const submitMethod = form.getAttribute('g-submit');
+            if (!active || !isValid || !fieldsAreCurrent() || !sameSubmission()) return;
 
             // If not defined, replay through the normal submit event pipeline.
             if (!submitMethod) {
-                const submitter = typeof SubmitEvent !== 'undefined' && e instanceof SubmitEvent && (
-                    e.submitter instanceof HTMLButtonElement || e.submitter instanceof HTMLInputElement
-                ) ? e.submitter : undefined;
-
                 // Browsers ignore a re-entrant requestSubmit while the original
                 // submission algorithm is still finishing. Replay in the next task.
                 replayScheduled = true;
                 replayTimer = setTimeout(() => {
                     replayScheduled = false;
                     replayTimer = undefined;
-                    if (!active || state.$invalid.value || !fieldsAreCurrent()) return;
-                    // Never fall back to another button's action or method.
-                    if (submitter && (submitter.form !== form || submitter.disabled ||
-                        (submitter.type !== 'submit' && submitter.type !== 'image'))) return;
+                    if (!active || state.$invalid.value || !fieldsAreCurrent() || !sameSubmission()) return;
 
                     approveNextFormSubmission(form);
                     replayingSubmission = true;
