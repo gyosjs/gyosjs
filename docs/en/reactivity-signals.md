@@ -282,6 +282,10 @@ Example code:
 
 With arrays, it's similar; array-modifying methods like `push`, `splice`, `pop` are also tracked.
 
+Use `'active' in flags` or `Reflect.has(flags, 'active')` to track whether a property exists on a reactive object. Adding `flags.active = undefined` makes the check true. Changing its value alone leaves the result unchanged. Use `delete flags.active` to remove the property.
+
+Array methods such as `filter()` and `map()` skip empty slots. If `items` starts as `new Array(3)`, assigning `items[1] = 'GyosJS'` updates bindings such as `items.filter(Boolean).length` even though the array length stays at three.
+
 ```html
 <div class="card">
 <div class="card-header">Demo Reactive Array</div>

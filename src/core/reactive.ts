@@ -1,4 +1,4 @@
-import { signal, hasCurrentEffect, isSignal, isComputed } from "../reactivity/signal";
+import { signal, hasCurrentEffect, isSignal, isComputed, PresenceTracker } from "../reactivity/signal";
 import { Signal } from "../types";
 import { DEBUG } from "../utils/helpers";
 
@@ -42,8 +42,8 @@ function isBuiltInObject(obj: any): boolean {
 
 function isReservedKey(key: PropertyKey): boolean {
     if (typeof key !== "string") return false;
-    const lifecycleKeys = ['onMount', 'onUpdate', 'onUnmount'];
-    return key.startsWith("__gyos_") || key.startsWith("$") || lifecycleKeys.includes(key);
+    return key.startsWith("__gyos_") || key.startsWith("$")
+        || key === 'onMount' || key === 'onUpdate' || key === 'onUnmount';
 }
 
 function getFieldSignal(
@@ -179,8 +179,17 @@ export function reactive<T extends object>(raw: T): T {
     if (storeCache.has(raw)) return storeCache.get(raw);
 
     let proxy: any;
+    let presence: PresenceTracker | undefined;
 
     proxy = new Proxy(raw, {
+        has(target, key) {
+            const present = key in target;
+            if (hasCurrentEffect() && typeof key === 'string' && !isReservedKey(key)) {
+                (presence ??= new PresenceTracker(target)).read(key, present);
+            }
+            return present;
+        },
+
         get(target, key, receiver) {
             const value = Reflect.get(target, key, receiver);
 			// Missing own fields can become reactive later; prototype APIs stay untouched.
@@ -329,6 +338,7 @@ export function reactive<T extends object>(raw: T): T {
             const ok = Reflect.deleteProperty(target, key);
 
             if (ok && hadKey) {
+                presence?.changed();
                 const sig = getFieldSignal(target, key, undefined);
                 // set undefined để notify watcher đang subcribe field đó
                 sig.value = undefined;
@@ -348,7 +358,11 @@ export function reactive<T extends object>(raw: T): T {
             const previousLength = Array.isArray(target) ? target.length : undefined;
             const ok = Reflect.defineProperty(target, key, descriptor);
             syncArrayFields(target, previousLength);
+            // ArraySetLength may remove indices even when a locked index
+            // prevents the requested truncation from fully succeeding.
+            if (previousLength !== undefined && (target as unknown[]).length < previousLength) presence?.changed();
             if (!ok) return false;
+            if (!oldDesc) presence?.changed();
 
             if ('value' in descriptor) {
                 const sig = getFieldSignal(target, key, descriptor.value);

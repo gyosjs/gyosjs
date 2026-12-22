@@ -33,6 +33,7 @@ import { DEBUG, DEBUG_VERBOSE } from "../utils/helpers";
 type Observer = (() => void) & {
 	__dependencies?: Set<Set<Observer>>;
 	__versions?: Map<ReactiveSource, number>;
+	__presence?: Map<PresenceTracker, PresenceRead>;
 	__invalidate?: boolean;
 	__subscribe?: boolean;
 };
@@ -89,6 +90,77 @@ function notifySubscribers(subscribers: Set<Observer>): void {
 		if (sub.__invalidate) sub();
 		else if (isBatching) batchedEffects.add(sub);
 		else queueEffect(sub);
+	}
+}
+
+// Array methods can check thousands of indices, including holes. Keep one
+// dependency per observer and target, with only the keys read on this run.
+export class PresenceTracker {
+	private readonly subscribers = new Set<Observer>();
+	revision = 0;
+
+	constructor(readonly target: object) {}
+
+	read(key: string, present: boolean): void {
+		if (!currentEffect) return;
+		const reads = currentEffect.__presence ??= new Map();
+		let read = reads.get(this);
+		if (!read) {
+			read = new PresenceRead(this, this.subscribers);
+			reads.set(this, read);
+			track(read);
+		}
+		read.record(key, present);
+	}
+
+	changed(): void {
+		this.revision++;
+		writeVersion++;
+		notifySubscribers(this.subscribers);
+	}
+}
+
+class PresenceRead implements ReactiveSource {
+	private keys?: Map<string, boolean>;
+	private indices?: boolean[];
+	version = 0;
+	private checked: number;
+
+	constructor(private tracker: PresenceTracker, readonly subscribers: Set<Observer>) {
+		this.checked = tracker.revision;
+		if (Array.isArray(tracker.target)) this.indices = [];
+	}
+
+	record(key: string, present: boolean): void {
+		// Native map/filter visit indices in order. Avoid a Map entry per hole.
+		if (this.indices) {
+			const index = Number(key);
+			if (index >= 0 && index <= this.indices.length && Number.isInteger(index) && String(index) === key) {
+				this.indices[index] = present;
+				return;
+			}
+		}
+		(this.keys ??= new Map()).set(key, present);
+	}
+
+	refresh(): void {
+		if (this.checked === this.tracker.revision) return;
+		this.checked = this.tracker.revision;
+		if (this.indices) {
+			for (let i = 0; i < this.indices.length; i++) {
+				if ((i in this.tracker.target) !== this.indices[i]) {
+					this.version++;
+					return;
+				}
+			}
+		}
+		if (!this.keys) return;
+		for (const [key, present] of this.keys) {
+			if (Reflect.has(this.tracker.target, key) !== present) {
+				this.version++;
+				break;
+			}
+		}
 	}
 }
 
@@ -399,6 +471,7 @@ export function computed<T>(fn: () => T): Computed<T> {
 			dependencies.forEach(dependency => dependency.delete(invalidate));
 			dependencies.clear();
 			versions.clear();
+			invalidate.__presence?.clear();
 			currentEffect = invalidate;
 			const nextValue = fn();
 			if (isFirstRun || !Object.is(value, nextValue)) {
@@ -533,6 +606,7 @@ export function effect(fn: () => void | (() => void)): () => void {
 
 		dependencies.clear();
 		versions.clear();
+		execute.__presence?.clear();
 
 		// Clean up previous run
 		if (cleanup) {
@@ -571,6 +645,7 @@ export function effect(fn: () => void | (() => void)): () => void {
 				dependencies.forEach(dependency => dependency.delete(execute));
 				dependencies.clear();
 				versions.clear();
+				execute.__presence?.clear();
 				effectQueue.delete(execute);
 				batchedEffects.delete(execute);
 				const finalCleanup = cleanup;
@@ -606,6 +681,7 @@ export function effect(fn: () => void | (() => void)): () => void {
 		});
 		dependencies.clear();
 		versions.clear();
+		execute.__presence?.clear();
 
 		if (cleanup) {
 			const finalCleanup = cleanup;
