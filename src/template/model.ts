@@ -26,6 +26,22 @@ interface ModelDraft extends PendingDraft {
 
 const pendingDrafts = new Map<HTMLElement, PendingDraft>();
 const pendingUpdates = new WeakMap<Element, () => void>();
+const radioModels = new WeakMap<HTMLElement, () => void>();
+
+// A dynamic :value can change without the selected model changing.
+export function syncRadioModel(element: HTMLElement): void {
+    radioModels.get(element)?.();
+}
+
+function writeControl(input: HTMLInputElement, value: unknown): void {
+    if (input.type === 'checkbox' || input.type === 'radio') {
+        const checked = input.type === 'checkbox' ? !!value : String(value) === input.value;
+        if (input.checked !== checked) input.checked = checked;
+        return;
+    }
+    const text = value == null ? '' : String(value);
+    if (input.value !== text) input.value = text;
+}
 let restoringDrafts: Map<HTMLElement, ModelDraft> | undefined;
 
 export function flushFormModels(form: HTMLFormElement): void {
@@ -195,7 +211,7 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
 	if (typeof modelParts[0] === 'string') ensureModelPropertyOwner(currentScope, modelParts[0]);
 
     // Set initial value (no pipes in v-model)
-    const initialValue = evaluateExpression(expr, currentScope, false);
+    let modelValue = unref(evaluateExpression(expr, currentScope, false));
     const capturedDraft = restoringDrafts?.get(element);
     restoringDrafts?.delete(element);
     const draft = capturedDraft && capturedDraft.scope === currentScope && capturedDraft.owner === element.closest('[g-scope]')
@@ -209,12 +225,8 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
         )) {
             inputElement.setSelectionRange(draft.selection.start, draft.selection.end, draft.selection.direction);
         }
-    } else if (inputElement.type === 'checkbox') {
-        inputElement.checked = !!unref(initialValue);
-    } else if (inputElement.type === 'radio') {
-        inputElement.checked = String(unref(initialValue)) === inputElement.value;
     } else {
-        inputElement.value = unref(initialValue);
+        writeControl(inputElement, modelValue);
     }
 
     // Debounce helper
@@ -256,7 +268,22 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
     // Listen to input events
     inputElement.addEventListener('input', eventInput);
 
+    // Options can arrive after mount, including through nested *for branches.
+    // Reconcile the current model without dispatching a synthetic input event.
+    let options: MutationObserver | undefined;
+    if (element instanceof HTMLSelectElement && !element.multiple) {
+        options = new MutationObserver(() => {
+            if (!pendingUpdates.has(element)) writeControl(inputElement, modelValue);
+        });
+        options.observe(element, { childList: true, subtree: true, characterData: true, attributeFilter: ['value'] });
+    }
+    if (inputElement.type === 'radio' && element.hasAttribute(':value')) {
+        radioModels.set(element, () => writeControl(inputElement, modelValue));
+    }
+
     const cleanupInput = () => {
+        options?.disconnect();
+        radioModels.delete(element);
 		inputElement.removeEventListener('input', eventInput);
 		pendingUpdates.delete(element);
 		pendingDrafts.delete(element);
@@ -269,21 +296,11 @@ export function processModel(element: HTMLElement, scope: any, root: HTMLElement
     if (draft) debouncedUpdate(draft.value, draft.editedAt === undefined ? draft.deadline : draft.editedAt + debounceMs);
 
     // Update view when model changes
-    let preservingDraft = !!draft;
     queueReactiveEffect(element, () => {
-        // No pipes in v-model reactive updates
-        const newValue = evaluateExpression(expr, currentScope, false);
-        if (preservingDraft) {
-            preservingDraft = false;
-            return;
-        }
-        if (inputElement.type === 'checkbox') {
-            inputElement.checked = !!unref(newValue);
-        } else if (inputElement.type === 'radio') {
-            inputElement.checked = String(unref(newValue)) === inputElement.value;
-        } else if (inputElement.value !== newValue) {
-            inputElement.value = unref(newValue);
-        }
+        // Subscribe even while preserving the in-progress edit across moves
+        // and compatible morphs. Its original debounce deadline still applies.
+        modelValue = unref(evaluateExpression(expr, currentScope, false));
+        if (!pendingDrafts.has(element)) writeControl(inputElement, modelValue);
     });
 
     // Store cleanup function

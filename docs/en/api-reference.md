@@ -494,6 +494,7 @@ Notes:
 - `g-key` is strongly recommended
 - if no explicit index variable is declared, use `$index`
 - list rendering supports keyed reuse and transitions
+- Use a stable, unique key such as `g-key="row.id"` for editable rows. A pending `g-model.debounce` edit follows the row during reordering. Removing the row cancels the edit when its leave transition starts.
 - Since GyosJS 0.6.4, `null` and `undefined` render an empty list. On earlier versions, use `*for="item in (rows() ?? [])"` if a fetch can clear its result while reloading.
 
 ### `*switch`, `*case`, `*default`
@@ -1134,6 +1135,7 @@ Use `.number` when radio values should enter scope as numbers:
 - the bound field can be auto-created if it does not already exist
 - radio `value` attributes are never replaced by the model
 - pipes are not used in `g-model` expressions
+- A single select applies the current model when its options arrive. If no option matches, the select has no selection until a matching value is available.
 
 ---
 
@@ -1238,6 +1240,8 @@ stop();
 ```
 
 ### `Gyos.batch(fn)`
+
+If an effect or subscription writes back to its own source during a batch, Gyos defers its follow-up run to a microtask. Stopping the observer before that microtask cancels the pending run.
 
 Batch multiple signal writes:
 

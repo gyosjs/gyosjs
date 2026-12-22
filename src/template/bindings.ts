@@ -5,6 +5,7 @@ import { evaluateExpression } from './expression';
 import { getScopeFromElement } from '../core/scope-registry';
 import { isInIgnoredTree, DEBUG } from '../utils/helpers';
 import { queueReactiveEffect } from './effect-queue';
+import { syncRadioModel } from './model';
 
 interface ClassBindingState {
 	staticClasses: Set<string>;
@@ -28,38 +29,27 @@ function createClassBindingState(el: HTMLElement): ClassBindingState {
 	};
 }
 
-function classNamesFromBinding(value: unknown): Set<string> {
-	if (typeof value === 'string') {
-		return new Set(value.split(/\s+/).filter(Boolean));
-	}
-	if (value && typeof value === 'object') {
-		return new Set(
-			Object.entries(value)
-				.filter(([, condition]) => Boolean(condition))
-				.flatMap(([className]) => className.split(/\s+/).filter(Boolean))
-		);
-	}
-	return new Set();
-}
-
 function handleClassBinding(el: HTMLElement, value: unknown, state: ClassBindingState): void {
-	const nextClasses = classNamesFromBinding(value);
-	if (value && typeof value === 'object') {
+	const nextClasses = new Set<string>();
+	const remove = new Set<string>();
+	if (typeof value === 'string') {
+		for (const token of value.split(/\s+/)) if (token) nextClasses.add(token);
+	} else if (value && typeof value === 'object') {
 		for (const [className, condition] of Object.entries(value)) {
-			if (!condition) {
-				for (const token of className.split(/\s+/).filter(Boolean)) el.classList.remove(token);
-			}
+			const target = condition ? nextClasses : remove;
+			for (const token of className.split(/\s+/)) if (token) target.add(token);
 		}
 	}
 
 	for (const className of state.dynamicClasses) {
-		if (!nextClasses.has(className) && !state.staticClasses.has(className)) {
-			el.classList.remove(className);
-		}
+		if (!state.staticClasses.has(className)) remove.add(className);
 	}
-	for (const className of nextClasses) {
-		el.classList.add(className);
-	}
+	// Overlapping object keys can mention a class both ways. A truthy
+	// mention wins, without removing and re-adding an already present token.
+	const stale = [...remove].filter(token => !nextClasses.has(token) && el.classList.contains(token));
+	const missing = [...nextClasses].filter(token => !el.classList.contains(token));
+	if (stale.length) el.classList.remove(...stale);
+	if (missing.length) el.classList.add(...missing);
 
 	state.dynamicClasses = nextClasses;
 }
@@ -91,18 +81,27 @@ function styleValuesFromBinding(value: unknown): {
 
 	if (typeof value === 'string') {
 		scratch.cssText = value;
-		for (const property of readStyleValues(scratch).keys()) mentioned.add(property);
 	} else if (value && typeof value === 'object') {
+		let cleared: CSSStyleDeclaration | undefined;
 		for (const [property, propertyValue] of Object.entries(value)) {
 			const normalized = normalizeStyleProperty(property);
-			mentioned.add(normalized);
-			if (propertyValue == null || propertyValue === false) continue;
-			if (property.startsWith('--')) scratch.setProperty(property, String(propertyValue));
-			else (scratch as any)[property] = propertyValue;
+			if (propertyValue != null && propertyValue !== false && propertyValue !== '') {
+				scratch.setProperty(normalized, String(propertyValue));
+			} else {
+				scratch.removeProperty(normalized);
+				// Expand explicit clears using the same longhands as live CSS.
+				cleared ??= document.createElement('div').style;
+				cleared.setProperty(normalized, 'initial');
+			}
 		}
+		if (cleared) for (let i = 0; i < cleared.length; i++) mentioned.add(cleared.item(i));
 	}
 
-	return { mentioned, values: readStyleValues(scratch) };
+	// Browsers can enumerate margin as four independent properties. Remember
+	// each one so its own initial value and priority can later be restored.
+	const values = readStyleValues(scratch);
+	for (const property of values.keys()) mentioned.add(property);
+	return { mentioned, values };
 }
 
 function createStyleBindingState(el: HTMLElement): StyleBindingState {
@@ -112,21 +111,21 @@ function createStyleBindingState(el: HTMLElement): StyleBindingState {
 	};
 }
 
-function restoreStaticStyle(el: HTMLElement, property: string, state: StyleBindingState): void {
-	const original = state.staticStyles.get(property);
-	if (original) el.style.setProperty(property, original.value, original.priority);
-	else el.style.removeProperty(property);
+function writeStyle(style: CSSStyleDeclaration, property: string, next?: StyleValue): void {
+	if (!next) {
+		if (style.getPropertyValue(property) !== '') style.removeProperty(property);
+	} else if (style.getPropertyValue(property) !== next.value || style.getPropertyPriority(property) !== next.priority) {
+		style.setProperty(property, next.value, next.priority);
+	}
 }
 
 function handleStyleBinding(el: HTMLElement, value: unknown, state: StyleBindingState): void {
 	const next = styleValuesFromBinding(value);
 	for (const property of state.dynamicProperties) {
-		if (!next.mentioned.has(property)) restoreStaticStyle(el, property, state);
+		if (!next.mentioned.has(property)) writeStyle(el.style, property, state.staticStyles.get(property));
 	}
 	for (const property of next.mentioned) {
-		const styleValue = next.values.get(property);
-		if (styleValue) el.style.setProperty(property, styleValue.value, styleValue.priority);
-		else el.style.removeProperty(property);
+		writeStyle(el.style, property, next.values.get(property));
 	}
 	state.dynamicProperties = next.mentioned;
 }
@@ -237,7 +236,10 @@ export function processBindings(element: HTMLElement, scope: any): void {
 			const value = evaluateExpression(expression, currentScope);
 			if (attrName === 'class') handleClassBinding(element, value, classState!);
 			else if (attrName === 'style') handleStyleBinding(element, value, styleState!);
-			else applyAttributeBinding(element, attrName, value);
+			else {
+				applyAttributeBinding(element, attrName, value);
+				if (attrName === 'value') syncRadioModel(element);
+			}
 		});
 	}
 }
