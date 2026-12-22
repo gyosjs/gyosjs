@@ -189,7 +189,7 @@ const Gyos = {
 	portalCreate,
 	portalDestroy,
 	setCspNonce,
-	version: '0.6.6'
+	version: '0.6.7'
 };
 
 export default Gyos;

@@ -8,14 +8,16 @@ import { processModel } from "./model";
 import { processAwaitDirective, processForDirective, processIfChain, processSwitchDirective, setProcessFunction } from "./structurals/structural";
 import { processTextNodes } from "./text";
 import { beginEffectCollection, flushEffectCollection } from "./effect-queue";
-import { getScopeFromElement } from "../core/scope-registry";
-import { isInStructuralTemplate, isInIgnoredTree, isInStaticTree, walkerDOM } from "../utils/helpers";
+import { belongsToAnotherScope, getMountedScope } from "../core/scope-registry";
+import { hydrationManager } from "../core/hydration";
+import { isInIgnoredTree, isInStaticTree, walkerDOM } from "../utils/helpers";
+import { registerTemplateRef } from './refs';
 import { cleanupGeneration } from './lifetime';
 
 // Mount function injected from component.ts to avoid circular dependency
-let mountFunction: ((el: HTMLElement) => void) | null = null;
+let mountFunction: ((elements: HTMLElement[]) => void) | null = null;
 
-export function setMountFunction(fn: (el: HTMLElement) => void): void {
+export function setMountFunction(fn: (elements: HTMLElement[]) => void): void {
     mountFunction = fn;
 }
 
@@ -71,7 +73,7 @@ function processStructuralDirectives(elements: HTMLElement[], scope: any): void 
     // Process each structural directive
     structuralElements.forEach(({ element, type }) => {
         // Parent directives parse their clones, not the detached original tree.
-        if (!root.contains(element) || elementBelongsToAnotherScope(element, scope)) return;
+        if (!root.contains(element) || belongsToAnotherScope(element, scope)) return;
         if (type === 'for') {
             processForDirective(element, scope);
         } else if (type === 'if') {
@@ -104,32 +106,22 @@ function isAwaitBranchDescendant(element: HTMLElement): boolean {
     return false;
 }
 
-const elementBelongsToAnotherScope = (el: HTMLElement, scope: any): boolean => {
-	const owner = getScopeFromElement(el);
-	return Boolean(owner && owner !== scope);
-};
-
 export function processParse(element: HTMLElement, scope: any, fromStructural = false): void {
 	if (isInIgnoredTree(element)) return;
     const generation = cleanupGeneration(element);
-    if (fromStructural && element.hasAttribute('g-scope') && mountFunction) {
-        mountFunction(element);
-        return;
-    }
-    beginEffectCollection();
     const allElements: HTMLElement[] = [
 		element,
 		...walkerDOM(element, node => !isInIgnoredTree(node), NodeFilter.FILTER_REJECT)
 	];
 
-    // If called from structural (fromStructural = true), mount any g-scope elements first
+    // Reuse the insertion path and its child-first order on the active clone only.
     if (fromStructural && mountFunction) {
-        const scopeElements = element.querySelectorAll('[g-scope]');
-		scopeElements.forEach(el => {
-			if (!isInIgnoredTree(el) && !isInStructuralTemplate(el)) mountFunction!(el as HTMLElement);
-		});
+        mountFunction(allElements);
+        if (getMountedScope(element) || hydrationManager.isPending(element) ||
+            cleanupGeneration(element) !== generation || !element.isConnected) return;
     }
 
+    beginEffectCollection();
     // IMPORTANT: Process structural directives FIRST!
     processStructuralDirectives(allElements, scope);
 
@@ -138,10 +130,8 @@ export function processParse(element: HTMLElement, scope: any, fromStructural = 
 		// Structural processing may replace an element and detach its original subtree.
 		if (!document.body.contains(el)) return;
         if (el.attributes.length === 0) return; // Skip if no attributes
-        if (elementBelongsToAnotherScope(el, scope)) {
-            // (fromStructural allows processing newly created elements inside structurals)
-            return; // Skip if inside mounted scope
-        }
+        if (belongsToAnotherScope(el, scope)) return;
+        if (el.hasAttribute('g-ref')) registerTemplateRef(el);
 
         const attrs = Array.from(el.attributes);
 

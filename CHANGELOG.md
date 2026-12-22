@@ -6,8 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-22
+
 ### Fixed
 
+- Keep a parent scope from binding text, controls, validation rules and events inside a child waiting for hydration.
+- Mount nested named and automatic scopes in active `*if`, `*for`, `*switch` and `*await` branches before their parents bind the template.
+- Keep `$refs` in sync with rendered branches and release references when Gyos removes their elements.
+- Read the current `g-provide` values when a morph remounts a scope on a reused DOM node.
+- Prevent nested scopes from starting new `$watch` and `$effect` observers during teardown.
 - Track property presence in reactive objects and arrays so `in`, `Reflect.has()` and sparse array methods such as `filter()` update when keys appear or disappear.
 - Recheck edited fields and cross-field rules before approving an asynchronous form submission. Cancel replay if the original submit button is no longer available.
 - Apply pending debounced models from the validated form before calling its `g-submit` method.
@@ -340,7 +347,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - This is an experimental `0.x` release. Router, morphing, expression evaluation, and browser edge cases should be evaluated against an application's requirements before production adoption.
 
-[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.6.6...HEAD
+[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.6.7...HEAD
+[0.6.7]: https://github.com/gyosjs/gyosjs/compare/v0.6.6...v0.6.7
 [0.6.6]: https://github.com/gyosjs/gyosjs/compare/v0.6.5...v0.6.6
 [0.6.5]: https://github.com/gyosjs/gyosjs/compare/v0.6.4...v0.6.5
 [0.6.4]: https://github.com/gyosjs/gyosjs/compare/v0.6.3...v0.6.4

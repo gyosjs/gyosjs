@@ -583,7 +583,9 @@ Be careful when the content comes from users or untrusted sources.
 
 ### `g-ref`
 
-Create DOM references on `$refs`.
+Create DOM references on `$refs`. Use a unique name for each element in a scope. Each name holds one element.
+
+Static references are available in the scope factory. For an element inside `*if`, read `this.$refs.editor` after the branch renders. Gyos removes the entry when the branch closes and assigns the new element when it reopens. Read the entry again instead of caching the previous node. With `g-show`, the same element stays mounted.
 
 ```html
 <input g-ref="emailInput">
@@ -674,7 +676,7 @@ Move a node to another part of the DOM.
 
 ### `g-hydrate`
 
-Delay scope mounting until a hydration condition is met.
+Delay scope mounting until a hydration condition is met. While a nested scope waits, the parent leaves its template and form bindings untouched.
 
 Supported strategies:
 
@@ -762,7 +764,7 @@ Elements with the same observer options share one `IntersectionObserver`. Gyos u
 
 ### `g-provide`
 
-Provide values from markup to child scopes.
+Provide values from markup to child scopes. When a morph reuses the provider element and remounts a child, the child reads the updated markup.
 
 ```html
 <div g-provide='{"theme":"dark"}'>

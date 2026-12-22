@@ -492,7 +492,7 @@ export function processErrorsDirective(el: HTMLElement): void {
 }
 
 /**
- * Process all form validation directives in an element tree
+ * The template walker visits each owned node, skipping pending and static trees.
  */
 export function processFormValidation(root: HTMLElement, scope: any): void {
     // Process g-form first
@@ -500,21 +500,6 @@ export function processFormValidation(root: HTMLElement, scope: any): void {
         processFormDirective(root, scope);
     }
 
-    // Then process g-validate
-    [root, ...root.querySelectorAll('[g-validate]')].forEach(el => {
-        if (!el.hasAttribute('g-validate')) return;
-        if (isInIgnoredTree(el)) return;
-        if (el instanceof HTMLElement) {
-            processValidateDirective(el);
-        }
-    });
-
-    // Finally process g-errors
-    [root, ...root.querySelectorAll('[g-errors]')].forEach(el => {
-        if (!el.hasAttribute('g-errors')) return;
-        if (isInIgnoredTree(el)) return;
-        if (el instanceof HTMLElement) {
-            processErrorsDirective(el);
-        }
-    });
+    if (root.hasAttribute('g-validate')) processValidateDirective(root);
+    if (root.hasAttribute('g-errors')) processErrorsDirective(root);
 }

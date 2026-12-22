@@ -1,3 +1,5 @@
+import { hydrationManager } from './hydration';
+
 /**
  * Scope Registry
  * Manages mounted scope instances
@@ -78,15 +80,23 @@ export function unmountScope(el: HTMLElement): void {
  * Get scope from element or nearest parent (lazy lookup)
  * More efficient than pre-setting on all descendants
  */
-export function getScopeFromElement(element: HTMLElement): any {
+export function getScopeFromElement(element: HTMLElement, pendingOwner: unknown = null): any {
 	let current: HTMLElement | null = element;
 	while (current) {
+		if (hydrationManager.isPending(current)) return pendingOwner;
 		if ((current as any).__gyos_scope__) {
 			return (current as any).__gyos_scope__;
 		}
 		current = current.parentElement;
 	}
 	return null;
+}
+
+// A deferred island owns its template even before its instance exists.
+const deferredOwner = Symbol();
+export function belongsToAnotherScope(element: HTMLElement, scope: any): boolean {
+	const owner = getScopeFromElement(element, deferredOwner);
+	return Boolean(owner && owner !== scope);
 }
 
 /**
