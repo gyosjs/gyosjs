@@ -65,8 +65,12 @@ export function processDirectives(element: HTMLElement, scope: any): void {
     // g-html: Set innerHTML
     if (element.hasAttribute('g-html')) {
         const expr = element.getAttribute('g-html')!;
+        let rendered = false;
         queueReactiveEffect(element, () => {
             const value = evaluateExpression(expr, scope);
+            // Always retire the original template and its child bindings once.
+            if (rendered && typeof value === 'string' && element.innerHTML === value) return;
+            rendered = true;
             Array.from(element.childNodes).forEach(child => disposeNode(child));
             element.innerHTML = value;
         });
@@ -75,10 +79,16 @@ export function processDirectives(element: HTMLElement, scope: any): void {
     // g-text: Set textContent
     if (element.hasAttribute('g-text')) {
         const expr = element.getAttribute('g-text')!;
+        let rendered = false;
         queueReactiveEffect(element, () => {
             const value = evaluateExpression(expr, scope);
+            const text = value == null ? '' : String(value);
+            const first = element.firstChild;
+            if (!first && !text) return;
+            if (rendered && first?.nodeType === Node.TEXT_NODE && !first.nextSibling && first.nodeValue === text) return;
+            rendered = true;
             Array.from(element.childNodes).forEach(child => disposeNode(child));
-            element.textContent = value;
+            element.textContent = text;
         });
     }
 

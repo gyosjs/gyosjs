@@ -6,8 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-12-22
+
 ### Fixed
 
+- Preserve the active input, selection and debounce deadline when nested keyed lists move together. Cancel pending edits as soon as a row or branch begins leaving so a draft cannot overwrite another record.
+- Refresh radio selection when a bound option value changes and keep single selects aligned with the model when options load or change.
+- Skip redundant class, style, text, HTML and form control writes on unchanged renders. Empty model fields no longer display the string `undefined`.
+- Apply object-style CSS shorthands and restore each original declaration and its priority when the binding drops it.
 - Stop forwarding updates from detached object fields and removed array entries while preserving live aliases, moved rows and shared children.
 - Keep unkeyed inputs mounted during row edits and only recalculate keyed placement when the list or key dependencies change.
 - Track key enumeration independently from nested values. Respect changes to enumerability and array truncation that stops at a locked index.
@@ -357,7 +363,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - This is an experimental `0.x` release. Router, morphing, expression evaluation, and browser edge cases should be evaluated against an application's requirements before production adoption.
 
-[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.6.7...HEAD
+[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.6.8...HEAD
+[0.6.8]: https://github.com/gyosjs/gyosjs/compare/v0.6.7...v0.6.8
 [0.6.7]: https://github.com/gyosjs/gyosjs/compare/v0.6.6...v0.6.7
 [0.6.6]: https://github.com/gyosjs/gyosjs/compare/v0.6.5...v0.6.6
 [0.6.5]: https://github.com/gyosjs/gyosjs/compare/v0.6.4...v0.6.5

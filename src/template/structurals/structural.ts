@@ -78,7 +78,7 @@ function createChildScope(
 ): any {
     const childScope: any = {};
 	attachParentScope(childScope, parentScope);
-	const state = signal({ list, index });
+	const state = signal({ list, index, item: list[index] });
 	Object.defineProperty(childScope, FOR_SCOPE_STATE, { value: state });
 
 	// handle itemVar include index (e.g., "item, idx in items")
@@ -100,12 +100,10 @@ function createChildScope(
 		});
 	}
 
-    // item trong scope: luôn là view của list[$index]
+    // Nested lists may update before the parent has reconciled its indices.
+    // Keep the item for this key until placement publishes the next snapshot.
     Object.defineProperty(childScope, itemName, {
-        get: () => {
-			const current = state.value;
-			return current.list[current.index];
-		},
+        get: () => state.value.item,
         set: (value) => {
 			const current = state.peek;
 			current.list[current.index] = value;
@@ -131,9 +129,21 @@ function createChildScope(
     return childScope;
 }
 
-/**
- * Process single *for directive
- */
+// A leaving branch is visual only. In particular, a pending g-model write
+// must not reach the next row or a replacement branch during its animation.
+function leaveBranch(element: HTMLElement, scope: any): void {
+	const transitions = findElementsWithTransition(element);
+	unmountChildScopes(element);
+	disposeEffects(element);
+	if (!transitions.length) {
+		element.remove();
+		return;
+	}
+	element.style.pointerEvents = 'none';
+	const leaving = transitions.map(el => applyLeaveTransition(el, scope));
+	Promise.all(leaving).then(() => element.remove());
+}
+
 export function processForDirective(element: HTMLElement, currentScope: any): void {
 	const expr = element.getAttribute('*for')!;
 	const template = element.cloneNode(true) as HTMLElement;
@@ -228,23 +238,7 @@ function processForWithKeys(
 	toRemove.forEach(({ key, data }) => {
 		// Stop this leaving node from being reused if the same key is added again.
 		prevItemsMap.delete(key);
-		const elementsWithTransition = findElementsWithTransition(data.element);
-		unmountChildScopes(data.element);
-		if (elementsWithTransition.length > 0) {
-			// Disable interactions immediately
-			data.element.style.pointerEvents = 'none';
-
-			// Animate out in background
-			const leavePromises = elementsWithTransition.map(el =>
-				applyLeaveTransition(el, data.scope)
-			);
-			Promise.all(leavePromises).then(() => {
-				disposeEffects(data.element, true);
-			});
-		} else {
-			// No transition, remove immediately
-			disposeEffects(data.element, true);
-		}
+		leaveBranch(data.element, data.scope);
 	});
 
 	// Add/reorder items immediately (parallel with remove animations)
@@ -258,8 +252,9 @@ function processForWithKeys(
 			const existingData = prevItemsMap.get(key)!;
 			const state = existingData.scope[FOR_SCOPE_STATE];
 			const current = state.peek;
-			if (current.list !== list || current.index !== index) {
-				state.value = { list, index };
+			const item = list[index];
+			if (current.list !== list || current.index !== index || !Object.is(current.item, item)) {
+				state.value = { list, index, item };
 			}
 
 			itemElement = existingData.element;
@@ -460,26 +455,8 @@ export function processIfChain(element: HTMLElement, currentScope: any): void {
 		// Remove old element (run in background, don't block new element)
 		if (currentElement) {
 			const elementToRemove = currentElement;
-			unmountChildScopes(elementToRemove);
 			currentElement = null;
-
-			const elementsWithTransition = findElementsWithTransition(elementToRemove);
-			if (elementsWithTransition.length > 0) {
-				// Disable interactions immediately
-				elementToRemove.style.pointerEvents = 'none';
-
-				// Animate out in background (parallel with add)
-				const leavePromises = elementsWithTransition.map(el =>
-					applyLeaveTransition(el, currentScope)
-				);
-
-				Promise.all(leavePromises).then(() => {
-					disposeEffects(elementToRemove, true);
-				});
-			} else {
-				// No transition, remove immediately
-				disposeEffects(elementToRemove, true);
-			}
+			leaveBranch(elementToRemove, currentScope);
 		}
 
 		// Add new element immediately (parallel with remove animation)
@@ -601,26 +578,8 @@ export function processSwitchDirective(element: HTMLElement, currentScope: any):
 		// Remove old element (run in background, don't block new element)
 		if (currentElement) {
 			const elementToRemove = currentElement;
-			unmountChildScopes(elementToRemove);
 			currentElement = null;
-
-			const elementsWithTransition = findElementsWithTransition(elementToRemove);
-			if (elementsWithTransition.length > 0) {
-				// Disable interactions immediately
-				elementToRemove.style.pointerEvents = 'none';
-
-				// Animate out in background (parallel with add)
-				const leavePromises = elementsWithTransition.map(el =>
-					applyLeaveTransition(el, currentScope)
-				);
-
-				Promise.all(leavePromises).then(() => {
-					disposeEffects(elementToRemove, true);
-				});
-			} else {
-				// No transition, remove immediately
-				disposeEffects(elementToRemove, true);
-			}
+			leaveBranch(elementToRemove, currentScope);
 		}
 
 		// Add new element immediately (parallel with remove animation)
@@ -728,19 +687,7 @@ export function processAwaitDirective(element: HTMLElement, currentScope: any): 
 		if (currentElement) {
 			const elemToRemove = currentElement;
 			currentElement = null;
-
-			const elementsWithTransition = findElementsWithTransition(elemToRemove);
-			if (elementsWithTransition.length > 0) {
-				elemToRemove.style.pointerEvents = 'none';
-				const leavePromises = elementsWithTransition.map(el =>
-					applyLeaveTransition(el, currentScope)
-				);
-				Promise.all(leavePromises).then(() => {
-					disposeEffects(elemToRemove, true);
-				});
-			} else {
-				disposeEffects(elemToRemove, true);
-			}
+			leaveBranch(elemToRemove, currentScope);
 		}
 
 		// Add new element based on state
