@@ -843,6 +843,8 @@ Attach validation state to a form object inside scope.
 
 New fields start with `null` errors, so a required empty field is initially considered valid. Validation runs after a 300 ms input debounce, on blur, when `validateAll()` is called, or when the form is submitted.
 
+If you edit a field while another validator is pending, `validateAll()` checks the updated value before returning. Rules that read `context.form`, including `same(password)`, also run again when the form values change.
+
 #### `g-validate`
 
 Attach field validation rules.
@@ -871,6 +873,8 @@ Run a scope method after `g-form` validates successfully.
 ```
 
 The method receives the scope as `this`. Invalid forms do not call it. Without `g-submit`, a valid form is replayed through the normal submit event pipeline. This preserves the clicked submit button and lets MPA Boost intercept the validated request when `g-boost` is active. Without Boost, the browser continues with native form navigation.
+
+After successful validation, GyosJS applies pending `g-model.debounce` updates belonging to this form before calling the method. Calling `validateAll()` alone leaves the model timers running. If the original submit button is removed, disabled or reassigned to another form before replay, GyosJS cancels that submission.
 
 Invalid submissions are stopped before downstream `@submit` handlers run. A validated submission runs those handlers once during replay. Add `g-no-boost` only when that form should intentionally use native navigation, not as a validation workaround.
 

@@ -163,6 +163,15 @@ describe('router swap/morph', () => {
 		expect(result.tagName).toBe('SECTION');
 	});
 
+	it('accepts incoming defaults for untouched selects and checkboxes with implicit values', async () => {
+		const target = document.createElement('form');
+		target.innerHTML = '<select name="choice"><option>A</option><option>B</option></select><input type="checkbox" name="flag">';
+		const source = document.createElement('form');
+		source.innerHTML = '<select name="choice"><option>A</option><option selected>B</option></select><input type="checkbox" name="flag" checked value="yes">';
+		await performSwap(target, source, 'morph');
+		expect(Object.fromEntries(new FormData(target))).toEqual({ choice: 'B', flag: 'yes' });
+	});
+
 	it('keeps dirty checkbox and select state during morph', async () => {
 		const target = document.createElement('div');
 		target.innerHTML = `

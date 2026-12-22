@@ -172,7 +172,8 @@ function morph(target: HTMLElement, src: HTMLElement): void {
 	const captureDirtyFormState = (element: Element): FormState | null => {
 		if (element instanceof HTMLInputElement) {
 			const checkable = element.type === 'checkbox' || element.type === 'radio';
-			const valueDirty = element.type !== 'file' && element.value !== element.defaultValue;
+			// A checkable control's implicit "on" is not an edited value.
+			const valueDirty = !checkable && element.type !== 'file' && element.value !== element.defaultValue;
 			const checkedDirty = checkable && element.checked !== element.defaultChecked;
 			if (!valueDirty && !checkedDirty) return null;
 			return {
@@ -184,7 +185,12 @@ function morph(target: HTMLElement, src: HTMLElement): void {
 		}
 		if (element instanceof HTMLSelectElement) {
 			const options = Array.from(element.options);
-			if (!options.some(option => option.selected !== option.defaultSelected)) return null;
+			// A single-line select without a selected attribute defaults to
+			// its first enabled option, including inside enabled optgroups.
+			const implicit = !element.multiple && element.size <= 1 && !options.some(option => option.defaultSelected)
+				? options.find(option => !option.disabled && !option.closest('optgroup[disabled]'))
+				: undefined;
+			if (!options.some(option => option.selected !== (option.defaultSelected || option === implicit))) return null;
 			return {
 				kind: 'select',
 				values: options.filter(option => option.selected).map(option => option.value)

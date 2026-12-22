@@ -7,7 +7,7 @@ import { mountAll } from '../component';
 import { getScopeFromElement } from '../scope-registry';
 import { disposeEffects } from '../../template/cleanup';
 import { evaluateExpression } from '../../template/expression';
-import { captureModelDrafts, mountWithModelDrafts } from '../../template/model';
+import { captureModelDrafts, mountWithModelDrafts, trackDraftEdits } from '../../template/model';
 import { ProgressBar } from '../../utils/progress-bar';
 import { showTargetSpinner, hideTargetSpinner } from '../../utils/target-spinner';
 import { log } from '../../utils/helpers';
@@ -965,10 +965,12 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			let historyEdge: { currentEntryId: string; nextEntryId: string } | null = null;
 			let committedRoots: Node[] = [];
 			let modelDrafts: ReturnType<typeof captureModelDrafts>;
+			let stopTrackingDrafts: (() => void) | undefined;
 			let finalized = false;
 			const finalizeCommit = () => {
 				if (finalized) return;
 				finalized = true;
+				stopTrackingDrafts?.();
 				const mountRoots = committedRoots.filter(
 					(root): root is HTMLElement => root instanceof HTMLElement && root.isConnected
 				);
@@ -1069,6 +1071,7 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 						assertActiveNavigation(transaction);
 						},
 						onCommitted: (committedTarget, roots) => {
+							stopTrackingDrafts = trackDraftEdits(committedTarget, modelDrafts);
 							target = committedTarget;
 							context.target = committedTarget;
 							context.committed = true;

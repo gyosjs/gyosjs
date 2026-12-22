@@ -788,6 +788,8 @@ An ordinary scope inside a destructive swap runs `onUnmount` before the DOM upda
 
 Since 0.6.6, a partial morph also preserves an in-progress text edit with `g-model.debounce` and its remaining debounce delay when the same input and binding are reused and their enclosing scope stays mounted outside the swap target.
 
+If you keep typing in that field while incoming scripts load, the latest input starts a new debounce delay. The model updates after both the delay and the remount have completed.
+
 Since 0.6.1, if moving a persisted island drops focus to the document body, Gyos can refocus the same live control after a successful swap. A destination script or lifecycle hook that moves focus takes priority. The control must return to the committed target and remain available for focus.
 
 If a navigation is aborted before commit, the visible scopes stay mounted. If it is aborted while a script is pending after the DOM swap, GyosJS still reconnects persisted islands and mounts the committed scopes. Check `NavigationContext.committed` alongside `outcome` when a hook needs to distinguish those cases.
