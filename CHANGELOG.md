@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Preserve row order, keyed identity and source cleanup for `g-portal` on a repeated root. ([#71](https://github.com/gyosjs/gyosjs/issues/71))
 - Keep conditional `*for` rows inside the loop and dispose hidden keyed rows when an `*if` on the same element changes. ([#70](https://github.com/gyosjs/gyosjs/issues/70))
 - Keep live search and native validation working when field names or IDs overlap form members such as `elements` and `checkValidity`. ([#66](https://github.com/gyosjs/gyosjs/issues/66))
 - Preserve whitespace inside `<pre>` during Boost morphs, including partial updates to nested code blocks. Repeated visits no longer add blank lines after syntax highlighting. ([#64](https://github.com/gyosjs/gyosjs/issues/64))

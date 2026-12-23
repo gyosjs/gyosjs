@@ -687,6 +687,8 @@ Add a duration modifier in milliseconds when one instance needs different timing
 
 ### `g-portal`
 
+**Unreleased ([#71](https://github.com/gyosjs/gyosjs/issues/71)).** A repeated root can carry `g-portal` directly. For example, `<li *for="row in rows" g-key="row.id" g-portal="#alerts">{row.title}</li>` renders in an existing `<ul id="alerts"></ul>`. Keep the destination mounted for the lifetime of the list. Reordering moves existing keyed elements at the destination. Clearing the list or disposing its source releases the moved rows.
+
 Move a node to another part of the DOM.
 
 ```html

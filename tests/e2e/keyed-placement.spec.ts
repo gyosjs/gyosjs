@@ -1,6 +1,41 @@
 import { expect, test } from '@playwright/test';
 
 for (const build of ['standard', 'csp']) {
+	test(`${build} conditional portal rows keep focused inputs and stop on removal`, async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', e => errors.push(e.message));
+		page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+		await page.setContent('<!doctype html><meta charset="utf-8"><aside><i>Keep</i></aside><main></main>');
+		await page.addScriptTag({ path: build === 'csp' ? 'dist/gyos.csp.auto.min.js' : 'dist/gyos.auto.min.js' });
+		await page.evaluate(() => {
+			const G = (window as any).Gyos;
+			const main = document.querySelector('main')!;
+			G.scope('Rows', () => ({ rows: [1, 2, 3].map(id => ({ id, active: id !== 2, text: '' })) }));
+			main.setAttribute('g-scope', 'Rows');
+			main.innerHTML = '<label *for="row, i in rows" g-key="row.id" *if="row.active" g-portal="aside">{i}:{row.id}<input g-model="row.text"></label>';
+			G.mount(main);
+		});
+		const rows = page.locator('aside label');
+		await expect(rows).toHaveText(['0:1', '2:3']);
+		const input = page.locator('aside input').first();
+		await input.fill('draft');
+		await input.evaluate((el: HTMLInputElement) => el.setSelectionRange(1, 3));
+		await page.evaluate(() => {
+			const G = (window as any).Gyos;
+			const data = G.mountedScopes().get(document.querySelector('main'));
+			data.rows = [data.rows[2], data.rows[0], data.rows[1]];
+		});
+		await expect(rows).toHaveText(['0:3', '1:1']);
+		const moved = page.locator('aside input').last();
+		await expect(moved).toBeFocused();
+		await expect(moved).toHaveValue('draft');
+		expect(await moved.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([1, 3]);
+		await page.evaluate(() => (window as any).Gyos.cleanup(document.querySelector('main'), true));
+		await expect(page.locator('aside')).toHaveText('Keep');
+		await expect(rows).toHaveCount(0);
+		expect(errors).toEqual([]);
+	});
+
 	test(`${build} keyed placement minimizes moves and preserves focused nested scopes`, async ({ page }) => {
 		const errors: string[] = [];
 		page.on('pageerror', (error) => errors.push(error.message));

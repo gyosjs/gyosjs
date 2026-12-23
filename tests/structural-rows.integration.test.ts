@@ -48,3 +48,67 @@ describe('conditions on repeated roots (#70)', () => {
 		expect(unmounted).toHaveBeenCalledTimes(2);
 	});
 });
+
+describe('portalled rows (#71)', () => {
+	it.each(['', 'g-key="row.id"'])('only moves active branches of a conditional list (%s)', key => {
+		const { root, dest, state } = mount(`<b *for="row in rows" ${key} *if="row.visible" g-portal="#dest">{row.id}</b>`);
+		expect(dest.textContent).toBe('other13');
+		Gyos.batch(() => { state.rows.reverse(); });
+		expect(dest.textContent).toBe('other31');
+		Gyos.batch(() => { state.rows[1].visible = true; });
+		expect(dest.textContent).toBe('other321');
+		Gyos.batch(() => { state.rows[1].visible = false; });
+		Gyos.batch(() => { state.rows[0].visible = false; });
+		expect(dest.textContent).toBe('other1');
+		Gyos.cleanup(root, true);
+		expect(dest.innerHTML).toBe('<i>other</i>');
+	});
+
+	it('leaves a static list at the source and keeps the snapshot', () => {
+		const { root, dest, state } = mount('<b *for="row in rows" g-key="row.id" g-static g-portal="#dest">{row.id}</b>');
+		Gyos.batch(() => { state.rows = []; });
+		expect(root.textContent).toBe('123');
+		expect(dest.innerHTML).toBe('<i>other</i>');
+	});
+
+	it('keeps a missing target local', () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			const { root, state } = mount('<b *for="row in rows" g-key="row.id" g-portal="#absent">{row.id}</b>');
+			Gyos.batch(() => { state.rows.reverse(); });
+			expect(root.textContent).toBe('321');
+			expect(warn).toHaveBeenCalledWith(expect.stringContaining('#absent'));
+		} finally { warn.mockRestore(); }
+	});
+
+	it.each(['', 'g-key="row.id"'])('keeps rows at the destination and cleans up the source (%s)', key => {
+		const { root, dest, state } = mount(`<b *for="row in rows" ${key} g-portal="#dest">{row.id}</b>`);
+		const first = dest.querySelector('b');
+		expect(dest.textContent).toBe('other123');
+		expect(root.textContent).toBe('');
+		Gyos.batch(() => { state.rows = [state.rows[2], state.rows[1], state.rows[0], { id: 4 }]; });
+		expect(dest.textContent).toBe('other3214');
+		if (key) expect(dest.querySelectorAll('b')[2]).toBe(first);
+		Gyos.batch(() => { state.rows = []; });
+		expect(dest.textContent).toBe('other');
+		Gyos.batch(() => { state.rows = [{ id: 5 }]; });
+		expect(dest.textContent).toBe('other5');
+		Gyos.cleanup(root, true);
+		expect(dest.innerHTML).toBe('<i>other</i>');
+	});
+
+	it('preserves refs and isolates two keyed lists sharing one destination', () => {
+		const { root, dest, state } = mount(
+			'<b *for="row in rows" g-key="row.id" g-portal="#dest" g-ref="entry">{row.id}</b>' +
+			'<em *for="n in [5,6]" g-key="n" g-portal="#dest">{n}</em>'
+		);
+		const last = dest.querySelectorAll('b')[2];
+		expect(state.$refs.entry).toBe(last);
+		Gyos.batch(() => { state.rows.reverse(); });
+		expect(dest.textContent).toBe('other32156');
+		expect(dest.querySelector('b')).toBe(last);
+		Gyos.cleanup(root, true);
+		expect(state.$refs.entry).toBeUndefined();
+		expect(dest.childNodes).toHaveLength(1);
+	});
+});

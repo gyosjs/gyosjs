@@ -153,9 +153,10 @@ export function processForDirective(element: HTMLElement, currentScope: any): vo
 	const keyExpr = template.getAttribute('g-key');
 	const hasKey = !!keyExpr;
 	if (hasKey) template.removeAttribute('g-key');
-	// A keyed row must keep a concrete root. Filter it before placement so
-	// processIfChain cannot replace that root with a separate comment anchor.
-	const condition = hasKey ? template.getAttribute('*if') : null;
+	// Both placement and portals need concrete roots. Select visible rows
+	// in source order before cloning or moving any of them.
+	const hasPortal = template.hasAttribute('g-portal');
+	const condition = hasKey || hasPortal ? template.getAttribute('*if') : null;
 	if (condition !== null) template.removeAttribute('*if');
 
 	const placeholder = document.createComment('*for');
@@ -163,6 +164,11 @@ export function processForDirective(element: HTMLElement, currentScope: any): vo
 	element.parentNode?.replaceChild(placeholder, element);
 	const end = document.createComment('/*for');
 	placeholder.parentNode?.insertBefore(end, placeholder.nextSibling);
+
+	// Individual portal placeholders remain at the source for scope cleanup.
+	// Give each keyed list its own ordering boundary at the destination.
+	const portalStart = hasKey && hasPortal ? document.createComment('*for portal') : null;
+	if (portalStart) (placeholder as any).__gyos_effects__ = [() => portalStart.remove()];
 
 	// Store previous items for key-based diffing
 	// WARNING: Use primitive keys (id, string, number) to avoid memory leaks
@@ -185,26 +191,26 @@ export function processForDirective(element: HTMLElement, currentScope: any): vo
 		const versionValue = getListVersion(list);
 
 		// Skip if nothing structurally changed (same list ref and same version)
-		if (!hasKey && list === prevListRef && versionValue === prevVersionValue) {
+		if (!hasKey && condition === null && list === prevListRef && versionValue === prevVersionValue) {
 			return;
 		}
 		prevListRef = list;
 		prevVersionValue = versionValue;
 
-		const keys = keyExpr ? collectKeys(list, itemVar, keyExpr, currentScope, condition) : null;
+		const keys = hasKey || condition !== null ? collectKeys(list, itemVar, keyExpr, currentScope, condition) : null;
 		untrack(() => {
-			if (keys) {
+			if (hasKey && keys) {
 				// Key-based diffing
-				processForWithKeys(placeholder, template, list, itemVar, keys, currentScope, prevItemsMap);
+				processForWithKeys(placeholder, template, list, itemVar, keys, currentScope, prevItemsMap, portalStart);
 			} else {
 				// Simple re-render (no diffing)
-				processForSimple(placeholder, end, template, list, itemVar, currentScope);
+				processForSimple(placeholder, end, template, list, itemVar, currentScope, keys);
 			}
 		});
 	});
 }
 
-function collectKeys(list: any[], itemVar: string, expr: string, parent: any, condition: string | null): Map<any, number> {
+function collectKeys(list: any[], itemVar: string, expr: string | null, parent: any, condition: string | null): Map<any, number> {
 	const [item, index = '$index'] = itemVar.split(',').map(name => name.trim());
 	const keys = new Map<any, number>();
 	// Temporary key evaluation needs no per-row signal. Reading the array here
@@ -216,7 +222,7 @@ function collectKeys(list: any[], itemVar: string, expr: string, parent: any, co
 		scope[item] = untrack(() => list[i]);
 		scope[index] = i;
 		if (condition !== null && !evaluateExpression(condition, scope, false)) continue;
-		keys.set(evaluateExpression(expr, scope, false), i);
+		keys.set(expr ? evaluateExpression(expr, scope, false) : i, i);
 	}
 	return keys;
 }
@@ -228,7 +234,8 @@ function processForWithKeys(
 	itemVar: string,
 	newItemsMap: Map<any, number>,
 	currentScope: any,
-	prevItemsMap: Map<any, { element: HTMLElement; scope: any }>
+	prevItemsMap: Map<any, { element: HTMLElement; scope: any }>,
+	portalStart: Comment | null
 ): void {
 	// Remove items not in new map
 	const toRemove: Array<{ key: any; data: { element: HTMLElement; scope: any } }> = [];
@@ -306,8 +313,15 @@ function processForWithKeys(
 		}
 
 		rows.push(itemElement);
-		lastPlacedNode = itemElement;
+		lastPlacedNode = (portalStart && (itemElement as any).__portal_placeholder__) || itemElement;
 	});
+	// Inspect the actual move. Missing targets and static rows stay at the source.
+	if (portalStart && rows.length && (rows[0] as any).__portal_placeholder__) {
+		const target = rows[0].parentNode;
+		if (target && portalStart.parentNode !== target) target.insertBefore(portalStart, rows[0]);
+		placeKeyedRows(portalStart, rows);
+		return;
+	}
 	placeKeyedRows(placeholder, rows);
 }
 
@@ -320,7 +334,8 @@ function processForSimple(
 	template: HTMLElement,
 	list: any[],
 	itemVar: string,
-	currentScope: any
+	currentScope: any,
+	visible: Map<number, number> | null
 ): void {
 	// Remove all existing items
 	let next = placeholder.nextSibling;
@@ -336,6 +351,7 @@ function processForSimple(
 	}
 
 	list.forEach((_, index) => {
+		if (visible && !visible.has(index)) return;
 		const clone = getCachedTemplate(template);
 		const itemScope = createChildScope(currentScope, itemVar, list, index);
 
