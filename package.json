@@ -1,6 +1,6 @@
 {
   "name": "gyosjs",
-  "version": "0.6.8",
+  "version": "0.7.0",
   "type": "module",
   "description": "Reactive HTML for server-rendered websites, with signals, template directives, and MPA boost navigation",
   "engines": {
@@ -59,59 +59,3 @@
     "build:watch": "rollup -c -w",
     "test": "vitest run",
     "test:unit": "vitest run",
-    "test:watch": "vitest",
-    "test:e2e": "playwright test --project=chromium",
-    "test:e2e:all": "playwright test",
-    "test:e2e:headed": "playwright test --headed",
-    "test:ui": "vitest --ui",
-    "docs:check": "node scripts/check-doc-markdown.mjs",
-    "docs:mirror:check": "node scripts/check-doc-mirror.mjs",
-    "live:check": "node scripts/check-live.mjs",
-    "version:check": "node scripts/verify-release-version.mjs",
-    "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
-    "pack:check": "node scripts/verify-package.mjs",
-    "csp:check": "node scripts/verify-csp-build.mjs",
-    "check:package": "npm run docs:check && npm run typecheck && npm run pack:check && npm run csp:check",
-    "check": "npm run test:unit && npm run check:package",
-    "release:check": "npm run check && npm run version:check && npm run test:e2e:all",
-    "export:public": "node scripts/export-public-source.mjs",
-    "sync:public": "node scripts/export-public-source.mjs --sync",
-    "sync:public:check": "node scripts/export-public-source.mjs --sync --dry-run",
-    "prepack": "npm run build"
-  },
-  "keywords": [
-    "reactive-html",
-    "signals",
-    "mpa",
-    "progressive-enhancement",
-    "server-rendered",
-    "alpinejs",
-    "html-first",
-    "router",
-    "hydration"
-  ],
-  "author": "Ho Hoang Phu",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/gyosjs/gyosjs.git"
-  },
-  "homepage": "https://github.com/gyosjs/gyosjs#readme",
-  "bugs": {
-    "url": "https://github.com/gyosjs/gyosjs/issues"
-  },
-  "license": "MIT",
-  "devDependencies": {
-    "@playwright/test": "1.55.1",
-    "@rollup/plugin-node-resolve": "^15.2.3",
-    "@rollup/plugin-typescript": "^11.1.6",
-    "acorn": "^8.18.0",
-    "jsdom": "^27.4.0",
-    "rollup": "^4.62.4",
-    "terser": "^5.51.3",
-    "tslib": "^2.8.1",
-    "typescript": "^5.3.3",
-    "vite": "^6.4.6",
-    "vitest": "^4.1.12"
-  }
-}
