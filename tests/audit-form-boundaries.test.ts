@@ -232,6 +232,55 @@ describe('form lifecycle audit', () => {
     expect(submitted).toHaveBeenCalledTimes(1);
   });
 
+  it('rechecks a replacement branch without waiting for its removed validator', async () => {
+    let release!: (error: string) => void;
+    Gyos.validator('auditOldBranch', () => new Promise<string>(done => { release = done; }));
+    const saved = vi.fn();
+    const state = mount(
+      '<input *if="email" name="contact" value="old" g-validate="auditOldBranch"><input *else name="contact" g-validate="required">',
+      { email: true, save: saved }
+    );
+    const form = document.querySelector('form')!;
+    form.setAttribute('g-submit', 'save');
+    const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
+    submit();
+    state.email = false;
+    await flush(); await flush();
+    expect(saved).not.toHaveBeenCalled();
+    expect(state.form.errors().contact).toBeTruthy();
+    expect(state.form.touched().contact).toBe(true);
+
+    form.querySelector('input')!.value = '123456';
+    submit();
+    await flush(); await flush();
+    expect(saved).toHaveBeenCalledTimes(1);
+    release('stale email error');
+    await flush();
+    expect(state.form.errors().contact).toBeNull();
+    expect(saved).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps waiting for a live validator when another field unmounts', async () => {
+    let finish!: (error: string) => void;
+    Gyos.validator('auditGone', () => new Promise<true>(() => {}));
+    const live = new Promise<string>(done => { finish = done; });
+    Gyos.validator('auditLive', () => live);
+    const state = mount(
+      '<input *if="show" name="gone" g-validate="auditGone"><input name="live" g-validate="auditLive">',
+      { show: true }
+    );
+    const result = vi.fn();
+    void state.form.validateAll().then(result);
+    state.show = false;
+    await flush();
+    expect(result).not.toHaveBeenCalled();
+    finish('invalid');
+    await flush(); await flush();
+    await flush();
+    expect(result).toHaveBeenCalledExactlyOnceWith(false);
+    expect(state.form.errors().live).toBe('invalid');
+  });
+
   it('does not report successful validation after the form is disposed', async () => {
     let resolve!: (value: true) => void;
     Gyos.validator('auditFormUnmount', () => new Promise<true>(done => { resolve = done; }));
@@ -240,6 +289,10 @@ describe('form lifecycle audit', () => {
     const pending = validateAll();
 
     Gyos.cleanup(document.querySelector('form')!, true);
+    const settled = vi.fn();
+    void pending.then(settled);
+    await flush();
+    expect(settled).toHaveBeenCalledExactlyOnceWith(false);
     resolve(true);
 
     expect(await pending).toBe(false);
