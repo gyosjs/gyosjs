@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function openSearch(page: Page, build: string, query = '') {
+async function openSearch(page: Page, build: string, query = '', extraControls = '') {
 	const reads: string[] = [];
 	const errors: string[] = [];
 	let release!: () => void;
@@ -26,6 +26,7 @@ async function openSearch(page: Page, build: string, query = '') {
 			body: `<!doctype html><head><meta charset="utf-8"><script src="/search-runtime.js"></script></head>
 			<body g-boost><main g-outlet>
 			<form method="get" action="/products" g-search="150" g-target="#results">
+					${extraControls}
 				<input name="store" type="hidden" value="north">
 				<input name="q" type="search" aria-label="Search">
 				<select name="kind"><option value="">Any</option><option value="book">Books</option></select>
@@ -44,6 +45,44 @@ async function openSearch(page: Page, build: string, query = '') {
 }
 
 for (const build of ['standard', 'csp']) {
+	test(`${build} preserves field names that overlap native form properties`, async ({ page }) => {
+		const { reads, errors, input, results } = await openSearch(page, build, '?q=old', `
+			<input type="hidden" name="elements" value="all">
+			<input type="hidden" name="checkValidity" value="yes">
+		`);
+		await expect(input).toHaveValue('old');
+		await input.evaluate(el => el.setAttribute('pattern', '[a-z]+'));
+		await input.evaluate(el => el.addEventListener('invalid', () => el.setAttribute('data-invalid', ''), { once: true }));
+		await input.fill('123');
+		await expect(input).toHaveAttribute('data-invalid', '');
+		expect(reads).toHaveLength(0);
+		await input.fill('tea');
+		await expect(results).toHaveText('tea/any', { timeout: 3000 });
+		expect(reads).toEqual(['?elements=all&checkValidity=yes&store=north&q=tea&kind=']);
+		await page.goBack();
+		await expect(input).toHaveValue('old');
+		expect(errors).toEqual([]);
+	});
+
+	test(`${build} reads search options even when control IDs overlap form methods`, async ({ page }) => {
+		const ids = ['elements', 'checkValidity', 'getAttribute', 'hasAttribute', 'closest',
+			'matches', 'contains', 'querySelector', 'isConnected', 'enctype', 'attributes', 'getAttributeNames'];
+		const { reads, errors, results } = await openSearch(page, build, '',
+			ids.map(id => `<input type="hidden" id="${id}">`).join(''));
+		// Role locators also read getAttribute on the surrounding form.
+		await page.evaluate(() => {
+			(window as any).Gyos.mountTree(document.querySelector('main'));
+			const input = document.querySelector<HTMLInputElement>('input[type=search]')!;
+			input.value = 'coffee';
+			input.dispatchEvent(new Event('input', { bubbles: true }));
+			input.form!.requestSubmit();
+		});
+		await expect(results).toHaveText('coffee/any', { timeout: 3000 });
+		expect(reads).toEqual(['?store=north&q=coffee&kind=']);
+		await page.evaluate(() => (window as any).Gyos.cleanup(document.querySelector('main')));
+		expect(errors).toEqual([]);
+	});
+
 	test(`${build} sends only the latest edit after a slow result script`, async ({ page }) => {
 		const { reads, errors, release, input, results } = await openSearch(page, build);
 		try {

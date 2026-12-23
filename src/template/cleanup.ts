@@ -35,7 +35,7 @@ function disposeNodeInternal(element: Node, removeElement = false): void {
     // Release ownership before callbacks to make reentrant cleanup safe.
     (element as any).__gyos_effects__ = null;
     // Unmount scope if element has one (calls onUnmount + cleans instance.__gyos_effects__)
-    if ((element as HTMLElement).hasAttribute?.('g-scope') || (element as any).__gyos_scope__) {
+    if ((element.nodeType === Node.ELEMENT_NODE && Element.prototype.hasAttribute.call(element, 'g-scope')) || (element as any).__gyos_scope__) {
         unmountScope(element as HTMLElement);
     }
 

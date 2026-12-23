@@ -70,14 +70,8 @@ export function mountAll(root?: HTMLElement | Iterable<HTMLElement>): void {
 
 	const elements = document.querySelectorAll('[g-scope]');
 	const elementsNotScope = walkerDOM(document.body, el => {
-		if (el.hasAttribute('g-scope')) return false; // Skip elements with g-scope
-		for (const attr of el.attributes) {
-			const attrName = attr.name;
-			if (attrName.startsWith('gd-') || attrName.startsWith('gm-')) {
-				return true;
-			}
-		}
-		return false;
+		if (Element.prototype.hasAttribute.call(el, 'g-scope')) return false;
+		return declaresAutoScope(el);
 	});
 
 	// Sort by depth (deepest first)
@@ -89,12 +83,16 @@ export function mountAll(root?: HTMLElement | Iterable<HTMLElement>): void {
 	diagnoseUnscopedReveals(document.body);
 }
 
-function declaresScope(element: Element): boolean {
-	if (element.hasAttribute('g-scope')) return true;
-	for (const name of element.getAttributeNames()) {
+// A form control can be named "attributes", "hasAttribute" or "getAttributeNames".
+function declaresAutoScope(element: Element): boolean {
+	for (const name of Element.prototype.getAttributeNames.call(element)) {
 		if (name.startsWith('gd-') || name.startsWith('gm-')) return true;
 	}
 	return false;
+}
+
+function declaresScope(element: Element): boolean {
+	return Element.prototype.hasAttribute.call(element, 'g-scope') || declaresAutoScope(element);
 }
 
 function mountDeclaredScopes(elements: HTMLElement[]): void {
