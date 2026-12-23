@@ -307,9 +307,7 @@ Gyos.scope('SearchBox', {
 
 > **Fixed in 0.5.3:** Version 0.5.2 cannot attach `$watch` or `$effect` in factory scopes, including calls through the factory context. Template reactivity is unaffected. On 0.5.2, use `Gyos.effect()` in `onMount` with explicit disposal in `onUnmount` if needed. With the fix, register scope observers after the factory returns, normally in `onMount`; they are bound to that mount and disposed by scope cleanup.
 
-<a id="cancel-work-with-ctxsignal-unreleased"></a>
-
-### Cancel work with `ctx.signal`
+### Cancel work with `ctx.signal`<a name="cancel-work-with-ctxsignal-unreleased"></a>
 
 The scope factory and `onMount(ctx)` receive the same context for that mount. Its read-only `signal` is a native `AbortSignal`, created on first access. Gyos aborts it before calling `onUnmount()`. Existing zero-argument hooks still work.
 
@@ -1647,9 +1645,7 @@ Current router notes that matter for users:
 - rejected GET requests can fall back to native navigation; sent mutation requests are never replayed automatically
 - when navigations overlap, only the latest navigation may update the DOM
 
-<a id="live-search-with-g-search-unreleased"></a>
-
-### Live search with `g-search`
+### Live search with `g-search`<a name="live-search-with-g-search-unreleased"></a>
 
 Use a normal GET form on a server-rendered list. Put `g-boost` on the body or the form. The router listens for edits even outside a scope. The server should support the same form submission with JavaScript disabled.
 
