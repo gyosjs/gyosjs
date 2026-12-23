@@ -1,6 +1,46 @@
 import { expect, test } from '@playwright/test';
 
 for (const build of ['standard', 'csp']) {
+	test(`${build} keeps sibling observers when a morph remounts a shared scope`, async ({ page }) => {
+		await page.route('**/shared.js', route => route.fulfill({
+			contentType: 'text/javascript; charset=utf-8',
+			path: `dist/gyos.${build === 'csp' ? 'csp.' : ''}auto.min.js`
+		}));
+		const counter = '<div g-scope="Counter"><output>{count}</output></div>';
+		await page.route('**/shared-counter', route => route.fulfill({
+			contentType: 'text/html; charset=utf-8',
+			body: route.request().isNavigationRequest()
+				? '<!doctype html><meta charset="utf-8"><script src="/shared.js"></script><body g-boost><main g-outlet></main>'
+				: `<section id="results">${counter}</section>`
+		}));
+		await page.goto('/shared-counter');
+		const result = await page.evaluate(async html => {
+			const G = (window as any).Gyos;
+			const hits: number[] = [], disposed: number[] = [];
+			let mounts = 0;
+			G.scope('Counter', {
+				count: 0,
+				onMount() {
+					const id = ++mounts;
+					this.$watch('count', () => hits.push(id));
+					this.$effect(() => () => { disposed.push(id); });
+				}
+			});
+			const main = document.querySelector('main')!;
+			main.innerHTML = html + '<section id="results">' + html + '</section>';
+			G.mount(main.firstElementChild);
+			G.mountTree(main.lastElementChild);
+			const state = G.mountedScopes().get(main.firstElementChild);
+			const visit = await G.refresh({ target: '#results', swap: 'morph', background: true });
+			G.batch(() => state.count++);
+			const text = main.textContent;
+			const during = disposed.slice();
+			G.cleanup(main);
+			return { outcome: visit.outcome, text, hits, during, disposed };
+		}, counter);
+		expect(result).toEqual({ outcome: 'success', text: '11', hits: [1, 3], during: [2], disposed: [2, 1, 3] });
+	});
+
 	test(`${build} only aborts work for scopes leaving a refreshed outlet`, async ({ page }) => {
 		const errors: string[] = [];
 		page.on('pageerror', error => errors.push(error.message));

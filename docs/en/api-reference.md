@@ -279,6 +279,10 @@ HTML normalizes attribute names to lowercase, so write multi-word method argumen
 
 A mounted scope can define `onMount()`, `onUpdate()`, and `onUnmount()`. Every scope also receives `$refs`, `$watch`, `$effect`, `$emit`, `$on`, `$provide`, and `$inject`.
 
+**Unreleased ([#68](https://github.com/gyosjs/gyosjs/issues/68)).** Each mount owns its registered observers. Cleaning up a root stops that mount's watchers, effects and update hook before `onUnmount()`. When roots share the same object, instance properties such as `this.$refs` still refer to the latest attached context. Use `onMount(ctx)` for mount-specific registration or a fresh factory with an explicit shared signal for independent widgets.
+
+For an explicit signal in `cart.qty`, watch `cart.qty.value` for changes to the number and `cart.qty` for replacement of the handle. A call to `cart.qty(2)` alone need not trigger `onUpdate()`. For a side effect that depends on this value, read it in `$effect`.
+
 ```js
 Gyos.scope('SearchBox', {
   query: '',
