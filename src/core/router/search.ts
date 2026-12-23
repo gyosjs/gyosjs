@@ -22,36 +22,40 @@ export interface SearchRequest {
 }
 
 function readForm(form: HTMLFormElement): SearchForm | undefined {
-	const delay = form.getAttribute('g-search')?.trim();
-	const selector = form.getAttribute('g-target')?.trim();
+	// Form controls are exposed by name and id ahead of native DOM members.
+	// Use the prototype with the live form as receiver, including for getters.
+	const proto = HTMLFormElement.prototype;
+	const delay = proto.getAttribute.call(form, 'g-search')?.trim();
+	const selector = proto.getAttribute.call(form, 'g-target')?.trim();
 	if (delay == null || !/^\d*$/.test(delay) || Number(delay) > 2147483647 || !selector ||
-		!form.isConnected || getDirective('search') || form.closest('[g-no-boost],[g-ignore],[g-static]') ||
-		!(form.hasAttribute('g-boost') || document.body.hasAttribute('g-boost')) ||
-		form.matches('[g-form],[g-submit],[g-current-state],[g-swap],[novalidate]') ||
-		(form.getAttribute('method') || 'get').toLowerCase() !== 'get' ||
-		form.hasAttribute('target') || document.querySelector('base[target]') ||
-		form.enctype === 'text/plain') return;
+		!Reflect.get(proto, 'isConnected', form) || getDirective('search') ||
+		proto.closest.call(form, '[g-no-boost],[g-ignore],[g-static]') ||
+		!(proto.hasAttribute.call(form, 'g-boost') || document.body.hasAttribute('g-boost')) ||
+		proto.matches.call(form, '[g-form],[g-submit],[g-current-state],[g-swap],[novalidate]') ||
+		(proto.getAttribute.call(form, 'method') || 'get').toLowerCase() !== 'get' ||
+		proto.hasAttribute.call(form, 'target') || document.querySelector('base[target]') ||
+		Reflect.get(proto, 'enctype', form) === 'text/plain') return;
 
 	let action: URL;
 	let target: Element | null;
 	try {
-		action = new URL(form.getAttribute('action') || location.pathname, document.baseURI);
+		action = new URL(proto.getAttribute.call(form, 'action') || location.pathname, document.baseURI);
 		target = document.querySelector(selector);
 	} catch { return; }
 	if (action.origin !== location.origin || action.username || action.password ||
 		action.pathname !== location.pathname || action.search || action.hash ||
-		!(target instanceof HTMLElement) || target.contains(form) || form.contains(target) ||
-		target.matches('[g-outlet]') || form.querySelector('input[type=image]')) return;
+		!(target instanceof HTMLElement) || target.contains(form) || proto.contains.call(form, target) ||
+		target.matches('[g-outlet]') || proto.querySelector.call(form, 'input[type=image]')) return;
 
 	const names = new Set<string>();
 	const query = new URL(location.href).searchParams;
 	const fields: Field[] = [];
-	for (const el of Array.from(form.elements)) {
+	for (const el of Array.from(Reflect.get(proto, 'elements', form))) {
 		if (el.matches('[formaction],[formmethod],[formtarget],[formenctype],[formnovalidate],[g-validate],input[type=file]') ||
 			el.getAttributeNames().some(attr => attr.startsWith('g-model'))) return;
 		const name = el.getAttribute('name');
 		if (!name || el.matches(':disabled')) continue;
-		if (names.has(name) || query.getAll(name).length > 1 || !form.contains(el)) return;
+		if (names.has(name) || query.getAll(name).length > 1 || !proto.contains.call(form, el)) return;
 		names.add(name);
 		if (el instanceof HTMLInputElement && el.type === 'hidden') continue;
 		if ((el instanceof HTMLInputElement && (el.type === 'text' || el.type === 'search')) ||
@@ -116,7 +120,7 @@ export function createLiveSearch(router: {
 			if (token !== revision) return;
 			pending = undefined;
 			const live = readForm(form);
-			if (live?.target !== target || router.busy(form) || !form.checkValidity()) return;
+			if (live?.target !== target || router.busy(form) || !HTMLFormElement.prototype.checkValidity.call(form)) return;
 			const url = queryUrl(live);
 			if (!url || url === location.href || token !== revision) return;
 			router.send({
@@ -136,7 +140,7 @@ export function createLiveSearch(router: {
 		const el = event.target;
 		if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement)) return;
 		const form = el.form;
-		if (!form?.hasAttribute('g-search')) return;
+		if (!form || !Element.prototype.hasAttribute.call(form, 'g-search')) return;
 		const select = el instanceof HTMLSelectElement;
 		if ((event.type === 'change') !== select) return;
 		if (event.type === 'compositionend') composing.delete(el);
@@ -151,7 +155,7 @@ export function createLiveSearch(router: {
 	}
 
 	function submit(event: Event, form: HTMLFormElement): boolean {
-		if (!form.hasAttribute('g-search')) return false;
+		if (!Element.prototype.hasAttribute.call(form, 'g-search')) return false;
 		const search = readForm(form);
 		if (!search || event.defaultPrevented) {
 			cancel(form);
@@ -181,7 +185,7 @@ export function createLiveSearch(router: {
 	}
 
 	function reset(event: Event) {
-		if (event.target instanceof HTMLFormElement && event.target.hasAttribute('g-search')) cancel(event.target);
+		if (event.target instanceof HTMLFormElement && Element.prototype.hasAttribute.call(event.target, 'g-search')) cancel(event.target);
 	}
 
 	const events = ['input', 'change', 'compositionstart', 'compositionend'];

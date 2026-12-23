@@ -8,15 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- Add `g-search` to boosted GET forms for debounced, server-rendered results with cancellation, IME handling and Back/Forward support.
-- Scope factories and `onMount(ctx)` can use `ctx.signal` to cancel fetches and remove event listeners automatically when the mount ends.
+- Opt into live search on a boosted GET form with `g-search`. Text input waits 350 ms by default and respects IME composition. A single-select change or submit runs the search immediately. A new edit cancels an unfinished read from the same form. The first changed query pushes a history entry and subsequent edits replace it. ([#63](https://github.com/gyosjs/gyosjs/pull/63))
+- Scope factories and `onMount(ctx)` receive the same native `ctx.signal` for each mount. Pass it to `fetch` or `addEventListener` to cancel work before `onUnmount()` runs. ([#62](https://github.com/gyosjs/gyosjs/pull/62))
 
 ### Fixed
 
+- Keep live search and native validation working when field names or IDs overlap form members such as `elements` and `checkValidity`. ([#66](https://github.com/gyosjs/gyosjs/issues/66))
 - Preserve whitespace inside `<pre>` during Boost morphs, including partial updates to nested code blocks. Repeated visits no longer add blank lines after syntax highlighting. ([#64](https://github.com/gyosjs/gyosjs/issues/64))
 - Restore the latest partial HTML after replacing a history entry. Back and Forward use the full outlet when the replacement changes regions. ([#60](https://github.com/gyosjs/gyosjs/issues/60))
-- Revalidate updated form controls after a partial swap finishes mounting. Cancel a pending submission if its button changes purpose, and block early submissions of incoming `g-form` elements while their scripts load.
-- Preserve the first text edit made while a partial morph waits for scripts, including when the refresh is canceled after commit. Reuse the edit only for the same control, binding and surviving scope.
+- Revalidate updated form controls after a partial swap finishes mounting. Cancel a pending submission if its button changes purpose, and block early submissions of incoming `g-form` elements while their scripts load. ([#59](https://github.com/gyosjs/gyosjs/pull/59))
+- Preserve the first text edit made while a partial morph waits for scripts, including when the refresh is canceled after commit. Reuse the edit only for the same control, binding and surviving scope. ([#58](https://github.com/gyosjs/gyosjs/pull/58))
+
+### Migration from 0.6.8
+
+- **Search forms.** Existing boosted forms can keep their current submission flow. To enable live search, use a same-path GET form with `g-search` and a separate `g-target` such as `#results`. Return the matching wrapper even for an empty result. Keep fixed filters in hidden inputs and leave the submit button unnamed. A registered `Gyos.directive('search', ...)` takes precedence. Remove any separate input handler that would send a duplicate request when switching to the built-in behavior.
+- **Search events.** Observe live searches through `Gyos.onNavigationEnd`. They skip `gyos:form-start` and `gyos:form-end`. A failed read leaves the previous results visible. See the [API reference](https://github.com/gyosjs/gyosjs/blob/main/docs/en/api-reference.md) for supported controls and history behavior.
+- **Mount hooks.** Existing `onMount()` definitions still work. Hooks that read their first argument now receive the component context. With `g-scope-persist`, read `ctx.signal` in each `onMount(ctx)` because the factory may be skipped on remount. A surviving `g-persist` island keeps its signal. Keep separate cancellation for requests that supersede one another within a mount.
+- **TypeScript.** Code that invokes `Scope.onMount` directly must now pass a `ComponentContext`, for example `scope.onMount?.(ctx)`. Add `signal: new AbortController().signal` to test doubles that implement `ComponentContext`. Gyos supplies the context when it mounts a scope.
 
 ## [0.6.8] - 2026-12-22
 

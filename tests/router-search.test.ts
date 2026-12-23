@@ -36,6 +36,22 @@ describe('g-search', () => {
 		document.body.replaceChildren();
 	});
 
+	it.each(['elements', 'checkValidity'])('submits the editable field named %s without renaming it', async name => {
+		q.name = name;
+		edit('green tea');
+		await tick();
+		expect(fetch).toHaveBeenCalledOnce();
+		expect(new URL(location.href).searchParams.get(name)).toBe('green tea');
+	});
+
+	it('still excludes a text/plain form with a field named enctype', async () => {
+		q.name = 'enctype';
+		form.setAttribute('enctype', 'text/plain');
+		edit('skip');
+		await tick();
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
 	it('debounces successful GET controls and flushes once on submit', async () => {
 		const length = history.length;
 		edit('a');

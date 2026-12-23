@@ -187,7 +187,7 @@ export function isInStaticTree(node: Node): boolean {
  * Check whether GyosJS must leave an element and its subtree untouched.
  */
 export function isInIgnoredTree(element: Element): boolean {
-	return element.closest('[g-ignore]') !== null;
+	return Element.prototype.closest.call(element, '[g-ignore]') !== null;
 }
 
 const UNSAFE_PROPERTY_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
