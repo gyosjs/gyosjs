@@ -232,6 +232,19 @@ describe('form lifecycle audit', () => {
     expect(submitted).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])('keeps the same *await control when validation touches it (pending=%s)', async pending => {
+    const state = mount(
+      '<section *await="request"><input *pending name="contact" g-validate="required"><input *then name="contact" g-validate="required"></section>',
+      { request: pending ? new Promise(() => {}) : 'ready' }
+    );
+    const input = document.querySelector('input')!;
+    input.dispatchEvent(new Event('blur'));
+    await flush();
+    expect(document.querySelector('input')).toBe(input);
+    expect(state.form.touched().contact).toBe(true);
+    expect(state.form.errors().contact).toBeTruthy();
+  });
+
   it('rechecks a replacement branch without waiting for its removed validator', async () => {
     let release!: (error: string) => void;
     Gyos.validator('auditOldBranch', () => new Promise<string>(done => { release = done; }));
@@ -270,13 +283,12 @@ describe('form lifecycle audit', () => {
       { show: true }
     );
     const result = vi.fn();
-    void state.form.validateAll().then(result);
+    const validation = state.form.validateAll().then(result);
     state.show = false;
     await flush();
     expect(result).not.toHaveBeenCalled();
     finish('invalid');
-    await flush(); await flush();
-    await flush();
+    await validation;
     expect(result).toHaveBeenCalledExactlyOnceWith(false);
     expect(state.form.errors().live).toBe('invalid');
   });

@@ -763,14 +763,14 @@ export function processAwaitDirective(element: HTMLElement, currentScope: any): 
 		const promiseOrValue = evaluateExpression(awaitExpr, currentScope, false);
 		const version = ++requestVersion;
 
-		// Handle non-promise values
+		// Track only the expression. Mounting a branch can read form state
+		// (e.g. touched), which must not restart the request on validation.
 		if (!(promiseOrValue instanceof Promise)) {
-			renderState('fulfilled', promiseOrValue);
+			untrack(() => renderState('fulfilled', promiseOrValue));
 			return;
 		}
 
-		// Handle promise
-		renderState('pending');
+		untrack(() => renderState('pending'));
 
 		promiseOrValue
 			.then((data) => {

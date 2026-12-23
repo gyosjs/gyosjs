@@ -874,6 +874,8 @@ New fields start with `null` errors, so a required empty field is initially cons
 
 If you edit a field while another validator is pending, `validateAll()` checks the updated value before returning. Rules that read `context.form`, including `same(password)`, also run again when the form values change.
 
+If `*if` replaces an email field with a phone field during validation, Gyos stops waiting for the removed email field and validates the current form. It still waits for validators on fields that remain mounted. Removing the entire form makes the pending validation resolve to `false`. Gyos ignores late results from removed controls. Cancel any underlying network requests in your own code if needed.
+
 #### `g-validate`
 
 Attach field validation rules.

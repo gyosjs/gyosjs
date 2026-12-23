@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Stop waiting on removed form controls during asynchronous validation. Recheck the current fields before submitting, and return `false` if the form unmounts. Keep `*await` controls mounted when only their validation state changes. ([#76](https://github.com/gyosjs/gyosjs/issues/76))
 - Flush pending models and replay validated submissions even when a control is named `elements` or `requestSubmit`. ([#75](https://github.com/gyosjs/gyosjs/issues/75))
 - Restore the full outlet on Back or Forward when a cached `g-snapshot` contains only a different region. ([#73](https://github.com/gyosjs/gyosjs/issues/73))
 - Preserve row order, keyed identity and source cleanup for `g-portal` on a repeated root. ([#71](https://github.com/gyosjs/gyosjs/issues/71))
