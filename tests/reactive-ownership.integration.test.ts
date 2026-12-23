@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Gyos from '../src/index';
 import { makeReactive, SCOPE_VERSION } from '../src/core/reactive';
+import { getMountLifetime } from '../src/core/scope-registry';
 
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
 function mount(data: any, template = '') {
@@ -19,6 +20,49 @@ afterEach(() => {
 });
 
 describe('reactive ownership', () => {
+	it.each([0, 1])('only disposes observers of shared root %i during cleanup', async removed => {
+		const watches: string[] = [], effects: string[] = [], disposed: string[] = [];
+		const updates = vi.fn();
+		Gyos.scope('SharedOwner', {
+			count: 0,
+			onUpdate: updates,
+			onMount(ctx) {
+				const id = this.$refs.label.id;
+				this.$watch('count', (n: number) => watches.push(id + n));
+				ctx.$effect(() => {
+					effects.push(id + this.count);
+					return () => { disposed.push(id); };
+				});
+			}
+		});
+		document.body.innerHTML = ['a', 'b'].map(id =>
+			`<section g-scope="SharedOwner"><output id="${id}" g-ref="label">{count}</output></section>`
+		).join('');
+		Gyos.mountAll();
+		const roots = [...document.querySelectorAll('section')];
+		const other = roots[1 - removed];
+		const state = Gyos.mountedScopes().get(other);
+		expect(state).toBe(Gyos.mountedScopes().get(roots[removed]));
+		expect(effects).toEqual(['a0', 'b0']);
+		updates.mockClear();
+		state.count++;
+		Gyos.cleanup(roots[removed], true); // Work is already queued on both hosts.
+		await flush();
+		const survivor = removed ? 'a' : 'b';
+		expect(other.textContent).toBe('1');
+		expect(watches).toEqual([survivor + '1']);
+		expect(effects).toEqual(['a0', 'b0', survivor + '1']);
+		expect(updates).toHaveBeenCalledTimes(1);
+		expect(disposed).toEqual([removed ? 'b' : 'a', survivor]);
+		Gyos.cleanup(other, true);
+		state.count++;
+		await flush();
+		expect(disposed).toHaveLength(3);
+		expect(watches).toHaveLength(1);
+		expect(effects).toHaveLength(3);
+		expect(updates).toHaveBeenCalledTimes(1);
+	});
+
 	it('detaches replaced and deleted children without dropping a second alias', async () => {
 		const shared = { n: 0 };
 		const { state, updated } = mount({ left: shared, right: shared });
@@ -168,13 +212,14 @@ describe('reactive ownership', () => {
 
 	it('releases stopped observers while the scope stays mounted and runs all remaining cleanups once', () => {
 		const { root, state } = mount({ payload: { n: 0 } });
-		const initial = state.__gyos_effects__.length;
+		const lifetime = getMountLifetime(root)!;
+		const initial = lifetime.observers!.length;
 		for (let i = 0; i < 20; i++) {
 			const stop = state.$watch('payload', () => {}, { deep: true });
 			const dispose = state.$effect(() => { void state.payload; });
 			stop(); dispose(); stop(); dispose();
 		}
-		expect(state.__gyos_effects__).toHaveLength(initial);
+		expect(lifetime.observers).toHaveLength(initial);
 		const seen: number[] = [];
 		let stopSecond: () => void;
 		state.$effect(() => () => { seen.push(1); stopSecond(); });

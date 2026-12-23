@@ -534,7 +534,7 @@ If you want to communicate between different scopes, you need to use:
 **In which:**
 * `$watch('count', callback)` watches changes of `count`
 * when `count` changes, `callback` is called with the new and old values of `count`.
-* unlike `$watch`, `onUpdate()` is called whenever any signal in the scope changes.
+* `onUpdate()` tracks changes through the reactive scope. For an explicit signal, use `this.$watch('cart.qty.value', handler)` or read `this.cart.qty()` in `$effect`. Updating the signal alone need not trigger the scope hook.
 * if you only care about a specific signal, `$watch` is a better choice.
 
 `$watch` is very useful when you need to perform side-effects or complex logic when a specific signal changes, without wanting to write that logic directly in computed or effect.
@@ -572,7 +572,7 @@ If you want to communicate between different scopes, you need to use:
       this.$watch('user.name', this.watchUserName); // nested property
     },
     onUpdate() {
-      console.log('Scope updated'); // always runs when any signal changes
+      console.log('Scope updated');
     }
   });
 </script>
