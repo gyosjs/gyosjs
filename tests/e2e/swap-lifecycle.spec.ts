@@ -3,6 +3,23 @@ import { expect, test } from '@playwright/test';
 const base = '/swap-lifecycle';
 const bundle = '/gyos-dist/gyos.csp.auto.min.js';
 
+test('Boost morph preserves exact preformatted text after client-side highlighting', async ({ page }) => {
+	const plain = 'one\n  two\n\nthree';
+	await page.route('**/code-example', route => route.fulfill({
+		contentType: 'text/html; charset=utf-8',
+		body: `<!doctype html><head><script src="${bundle}"></script></head>
+			<body g-boost><main g-outlet><pre><code g-ignore>${plain}</code></pre></main></body>`
+	}));
+	await page.goto('/code-example');
+	const result = await page.evaluate(async () => {
+		const code = document.querySelector('code')!;
+		code.innerHTML = '<span>one</span>\n  <span>two</span>\n\n<span>three</span>';
+		const { outcome } = await (window as any).Gyos.refresh({ target: 'main', swap: 'morph' });
+		return [outcome, code === document.querySelector('code'), code.textContent];
+	});
+	expect(result).toEqual(['success', true, plain]);
+});
+
 test('a morph reuses DOM nodes but reads the new provider on remount', async ({ page }) => {
 	const panel = `<section id="panel" g-provide='{"theme":"dark"}'><article g-scope="Theme"><output>{theme}</output></article></section>`;
 	await page.route('**/theme-form', route => route.fulfill({
