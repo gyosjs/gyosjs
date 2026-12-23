@@ -1765,7 +1765,7 @@ The package root exports `Signal`, `SignalOptions`, `Computed`, `Scope`, `ScopeF
 - `g-outlet`: mark a page region that receives navigation HTML
 - `g-target`: select a narrower live target, such as `#results` or `#sidebar`
 - `g-swap`: choose `inner`, `replace`, `morph`, `append`, or `prepend`; the default is `inner`
-- `g-snapshot`: allow response HTML for this target to be restored during history navigation
+- `g-snapshot`: reuse response HTML on Back or Forward. A fragment can restore the same target. If the user leaves the page and returns through the full outlet, Boost requests the page again unless it has a complete document to restore. Make sure that URL can render the whole page.
 - `g-persist`: keep the same live DOM island across destructive swaps by matching a stable key
 - `g-preload`: warm an eligible same-origin HTTP(S) link on mouseover using its browser-resolved URL. Skip downloads, same-page fragments, other browsing targets (including inherited targets) and `g-no-boost` subtrees. Page links leaving a base-URL document use native navigation. A matching boosted GET consumes the preload. A successful boosted non-GET response invalidates prior hover preloads.
 - `g-current-head`: keep the current title and head when navigating the first global outlet
