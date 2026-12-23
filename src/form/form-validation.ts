@@ -262,7 +262,11 @@ export function processFormDirective(form: HTMLFormElement, scope: any): void {
                     approveNextFormSubmission(form);
                     replayingSubmission = true;
                     try {
-                        form.requestSubmit(submitter);
+                        // A named control may mask the method. Preserve callable
+                        // overrides, including application-provided polyfills.
+                        const submit = typeof form.requestSubmit === 'function'
+                            ? form.requestSubmit : HTMLFormElement.prototype.requestSubmit;
+                        submit.call(form, submitter);
                     } finally {
                         // requestSubmit dispatches synchronously. If native validation or
                         // another listener stopped it, do not leak approval state.
@@ -391,8 +395,15 @@ export function processValidateDirective(el: HTMLElement): void {
     if (!formValidators.has(form)) {
         formValidators.set(form, []);
     }
+    // A validator belongs to the application and may never settle. Release
+    // only this field's validateAll callers on disposal. The form then checks
+    // its current controls after the remaining live validators finish.
+    const waiters = new Set<() => void>();
     const field: FieldValidator = {
-        run: validateField,
+        run: values => new Promise<void>((resolve, reject) => {
+            waiters.add(resolve);
+            validateField(values).then(resolve, reject).then(() => waiters.delete(resolve));
+        }),
         current: values => completed === generation && checkedValue === getControlValue(el, form)
             && (!checkedContext || sameValues(checkedContext, values))
     };
@@ -427,6 +438,8 @@ export function processValidateDirective(el: HTMLElement): void {
     (el as any).__gyos_effects__.push(() => {
         active = false;
         generation++;
+        for (const finish of waiters) finish();
+        waiters.clear();
         delete (el as any)[validationFieldKey];
         const validators = formValidators.get(form);
         const index = validators?.indexOf(field) ?? -1;
