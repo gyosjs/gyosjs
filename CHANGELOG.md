@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
 ### Added
 
 - Opt into live search on a boosted GET form with `g-search`. Text input waits 350 ms by default and respects IME composition. A single-select change or submit runs the search immediately. A new edit cancels an unfinished read from the same form. The first changed query pushes a history entry and subsequent edits replace it. ([#63](https://github.com/gyosjs/gyosjs/pull/63))
@@ -27,9 +29,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Migration from 0.6.8
 
+You can upgrade without changing existing templates. Review these points if you use the affected features.
+
 - **Search forms.** Existing boosted forms can keep their current submission flow. To enable live search, use a same-path GET form with `g-search` and a separate `g-target` such as `#results`. Return the matching wrapper even for an empty result. Keep fixed filters in hidden inputs and leave the submit button unnamed. A registered `Gyos.directive('search', ...)` takes precedence. Remove any separate input handler that would send a duplicate request when switching to the built-in behavior.
 - **Search events.** Observe live searches through `Gyos.onNavigationEnd`. They skip `gyos:form-start` and `gyos:form-end`. A failed read leaves the previous results visible. See the [API reference](https://github.com/gyosjs/gyosjs/blob/main/docs/en/api-reference.md) for supported controls and history behavior.
 - **Mount hooks.** Existing `onMount()` definitions still work. Hooks that read their first argument now receive the component context. With `g-scope-persist`, read `ctx.signal` in each `onMount(ctx)` because the factory may be skipped on remount. A surviving `g-persist` island keeps its signal. Keep separate cancellation for requests that supersede one another within a mount.
+- **Shared scopes.** Each root now owns its watchers and effects even when the roots share state. Use the context passed to `onMount(ctx)` for per-root registrations. Check for duplicate listeners if you previously re-registered them when a sibling unmounted.
+- **Partial history.** A cached fragment can restore its original target. If Back needs the full outlet, Gyos can request the URL again. Make sure opening a filtered URL directly renders the full page.
+- **Dynamic forms.** Removing a field releases validation waits for that field. Gyos checks the remaining controls before submitting. Cancel the underlying request in application code if you also need to stop the network operation.
+- **Conditional rows.** Restoring a hidden `*for` row with `*if` creates fresh DOM. Keep edits that should survive hiding in your model. Keep a repeated `g-portal` destination mounted while its list is active.
 - **TypeScript.** Code that invokes `Scope.onMount` directly must now pass a `ComponentContext`, for example `scope.onMount?.(ctx)`. Add `signal: new AbortController().signal` to test doubles that implement `ComponentContext`. Gyos supplies the context when it mounts a scope.
 
 ## [0.6.8] - 2026-12-22
@@ -389,7 +397,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - This is an experimental `0.x` release. Router, morphing, expression evaluation, and browser edge cases should be evaluated against an application's requirements before production adoption.
 
-[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.6.8...HEAD
+[Unreleased]: https://github.com/gyosjs/gyosjs/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/gyosjs/gyosjs/compare/v0.6.8...v0.7.0
 [0.6.8]: https://github.com/gyosjs/gyosjs/compare/v0.6.7...v0.6.8
 [0.6.7]: https://github.com/gyosjs/gyosjs/compare/v0.6.6...v0.6.7
 [0.6.6]: https://github.com/gyosjs/gyosjs/compare/v0.6.5...v0.6.6

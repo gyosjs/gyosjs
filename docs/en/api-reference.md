@@ -279,7 +279,7 @@ HTML normalizes attribute names to lowercase, so write multi-word method argumen
 
 A mounted scope can define `onMount()`, `onUpdate()`, and `onUnmount()`. Every scope also receives `$refs`, `$watch`, `$effect`, `$emit`, `$on`, `$provide`, and `$inject`.
 
-**Unreleased ([#68](https://github.com/gyosjs/gyosjs/issues/68)).** Each mount owns its registered observers. Cleaning up a root stops that mount's watchers, effects and update hook before `onUnmount()`. When roots share the same object, instance properties such as `this.$refs` still refer to the latest attached context. Use `onMount(ctx)` for mount-specific registration or a fresh factory with an explicit shared signal for independent widgets.
+**Since 0.7.0 ([#68](https://github.com/gyosjs/gyosjs/issues/68)).** Each mount owns its registered observers. Cleaning up a root stops that mount's watchers, effects and update hook before `onUnmount()`. When roots share the same object, instance properties such as `this.$refs` still refer to the latest attached context. Use `onMount(ctx)` for mount-specific registration or a fresh factory with an explicit shared signal for independent widgets.
 
 For an explicit signal in `cart.qty`, watch `cart.qty.value` for changes to the number and `cart.qty` for replacement of the handle. A call to `cart.qty(2)` alone need not trigger `onUpdate()`. For a side effect that depends on this value, read it in `$effect`.
 
@@ -307,7 +307,7 @@ Gyos.scope('SearchBox', {
 
 > **Fixed in 0.5.3:** Version 0.5.2 cannot attach `$watch` or `$effect` in factory scopes, including calls through the factory context. Template reactivity is unaffected. On 0.5.2, use `Gyos.effect()` in `onMount` with explicit disposal in `onUnmount` if needed. With the fix, register scope observers after the factory returns, normally in `onMount`; they are bound to that mount and disposed by scope cleanup.
 
-### Cancel work with `ctx.signal` (unreleased)
+### Cancel work with `ctx.signal`<a name="cancel-work-with-ctxsignal-unreleased"></a>
 
 The scope factory and `onMount(ctx)` receive the same context for that mount. Its read-only `signal` is a native `AbortSignal`, created on first access. Gyos aborts it before calling `onUnmount()`. Existing zero-argument hooks still work.
 
@@ -515,7 +515,7 @@ Use this when only one branch should exist at a time.
 Notes:
 
 - `g-key` is strongly recommended
-- **Unreleased ([#70](https://github.com/gyosjs/gyosjs/issues/70)).** On a repeated root such as `<li *for="row, i in rows" *if="row.visible" g-key="row.id">`, Gyos evaluates the condition per item. The index refers to the source array. A hidden row unmounts. Restoring it creates fresh DOM. For an alternative branch per row, nest the `*if` and `*else` inside the row.
+- **Since 0.7.0 ([#70](https://github.com/gyosjs/gyosjs/issues/70)).** On a repeated root such as `<li *for="row, i in rows" *if="row.visible" g-key="row.id">`, Gyos evaluates the condition per item. The index refers to the source array. A hidden row unmounts. Restoring it creates fresh DOM. For an alternative branch per row, nest the `*if` and `*else` inside the row.
 - if no explicit index variable is declared, use `$index`
 - list rendering supports keyed reuse and transitions
 - Use a stable, unique key such as `g-key="row.id"` for editable rows. A pending `g-model.debounce` edit follows the row during reordering. Removing the row cancels the edit when its leave transition starts.
@@ -691,7 +691,7 @@ Add a duration modifier in milliseconds when one instance needs different timing
 
 ### `g-portal`
 
-**Unreleased ([#71](https://github.com/gyosjs/gyosjs/issues/71)).** A repeated root can carry `g-portal` directly. For example, `<li *for="row in rows" g-key="row.id" g-portal="#alerts">{row.title}</li>` renders in an existing `<ul id="alerts"></ul>`. Keep the destination mounted for the lifetime of the list. Reordering moves existing keyed elements at the destination. Clearing the list or disposing its source releases the moved rows.
+**Since 0.7.0 ([#71](https://github.com/gyosjs/gyosjs/issues/71)).** A repeated root can carry `g-portal` directly. For example, `<li *for="row in rows" g-key="row.id" g-portal="#alerts">{row.title}</li>` renders in an existing `<ul id="alerts"></ul>`. Keep the destination mounted for the lifetime of the list. Reordering moves existing keyed elements at the destination. Clearing the list or disposing its source releases the moved rows.
 
 Move a node to another part of the DOM.
 
@@ -1645,7 +1645,7 @@ Current router notes that matter for users:
 - rejected GET requests can fall back to native navigation; sent mutation requests are never replayed automatically
 - when navigations overlap, only the latest navigation may update the DOM
 
-### Live search with `g-search` (unreleased)
+### Live search with `g-search`<a name="live-search-with-g-search-unreleased"></a>
 
 Use a normal GET form on a server-rendered list. Put `g-boost` on the body or the form. The router listens for edits even outside a scope. The server should support the same form submission with JavaScript disabled.
 
