@@ -8,6 +8,23 @@ afterEach(() => {
 });
 
 describe('scope signal', () => {
+	it('finishes observer cleanup before abort even on a lazy first read', () => {
+		const log: string[] = [];
+		Gyos.scope('ObserveAbort', {
+			onMount(ctx) {
+				ctx.$effect(() => () => {
+					log.push(ctx.signal.aborted ? 'already aborted' : 'dispose');
+					ctx.signal.addEventListener('abort', () => log.push('abort'));
+				});
+			},
+			onUnmount() { log.push('unmount'); }
+		});
+		document.body.innerHTML = '<main g-scope="ObserveAbort"></main>';
+		Gyos.mountAll();
+		Gyos.cleanup();
+		expect(log).toEqual(['dispose', 'abort', 'unmount']);
+	});
+
 	it('is lazy and a first read after teardown returns a stable aborted signal', () => {
 		const Native = AbortController;
 		const created = vi.fn();

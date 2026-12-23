@@ -14,9 +14,15 @@ const mountedScopes = new Map<HTMLElement, any>();
 // A cached or shared scope object can outlive a mount. Key lifetimes by host.
 const lifetimes = new WeakMap<HTMLElement, MountLifetime>();
 
+export function getMountLifetime(el: HTMLElement): MountLifetime | undefined {
+	return lifetimes.get(el);
+}
+
 export class MountLifetime {
 	private controller?: AbortController;
 	private ended = false;
+	// Lazily allocated. Two hosts may share one reactive instance.
+	observers?: Array<() => void>;
 
 	get signal(): AbortSignal {
 		if (!this.controller) {
@@ -28,12 +34,22 @@ export class MountLifetime {
 
 	end(): void {
 		if (this.ended) return;
+		// A disposer can stop another observer. Detach the list before running it.
+		const pending = this.observers?.splice(0);
+		this.observers = undefined;
+		pending?.forEach(dispose => {
+			try {
+				dispose();
+			} catch (error) {
+				console.error('[Component] Error cleaning up effect:', error);
+			}
+		});
 		this.ended = true;
 		this.controller?.abort();
 	}
 
 	owns(el: HTMLElement): boolean {
-		return lifetimes.get(el) === this;
+		return getMountLifetime(el) === this;
 	}
 }
 
@@ -74,22 +90,8 @@ export function unmountScope(el: HTMLElement): void {
 	if (!instance) return;
 	// A hook may call cleanup again; each mount is disposed at most once.
 	mountedScopes.delete(el);
-	const lifetime = lifetimes.get(el);
+	const lifetime = getMountLifetime(el);
 	lifetimes.delete(el);
-
-	// Cleanup all effects
-	if (instance.__gyos_effects__) {
-		// A cleanup can stop another observer in the same scope.
-		instance.__gyos_effects__.splice(0).forEach((cleanup: () => void) => {
-			try {
-				cleanup();
-			} catch (error) {
-				console.error('[Component] Error cleaning up effect:', error);
-			}
-		});
-		instance.__gyos_effects__ = null;
-	}
-
 	lifetime?.end();
 
 	// Call lifecycle hook

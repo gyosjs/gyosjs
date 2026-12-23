@@ -409,14 +409,10 @@ function initializeScope(el: HTMLElement, definition: ScopeDefinition, lifetime:
 			if (!version) return;
 			// Track version signal - use value in condition so terser won't remove it
 			version.value;
-			if (templateReady && getMountedScope(el) === instance) instance.onUpdate.call(instance);
+			if (templateReady && lifetime.owns(el)) instance.onUpdate.call(instance);
 		});
 
-		// Store cleanup for unmount
-		if (!instance.__gyos_effects__) {
-			instance.__gyos_effects__ = [];
-		}
-		instance.__gyos_effects__.push(disposeUpdate);
+		(lifetime.observers ??= []).push(disposeUpdate);
 	}
 
 	// Attach context methods
@@ -473,7 +469,7 @@ function ownObserver(effects: Array<() => void> | undefined, dispose: (() => voi
 
 function createContext(el: HTMLElement, getInstance: () => any, lifetime: MountLifetime): ComponentContext {
 	const generation = cleanupGeneration(el);
-	const isActive = () => cleanupGeneration(el) === generation && getMountedScope(el) === getInstance();
+	const isActive = () => cleanupGeneration(el) === generation && lifetime.owns(el);
 	const refs: Record<string, HTMLElement> = {};
 	const events = new Map<string, Set<Function>>();
 
@@ -600,7 +596,7 @@ function createContext(el: HTMLElement, getInstance: () => any, lifetime: MountL
 
 			// Store cleanup for unmount
 			if (!isActive()) { stopWatching(); return stopWatching; }
-			return ownObserver(instance.__gyos_effects__ ??= [], stopWatching);
+			return ownObserver(lifetime.observers ??= [], stopWatching);
 		},
 
 		$effect: (fn: () => void | (() => void)) => {
@@ -615,7 +611,7 @@ function createContext(el: HTMLElement, getInstance: () => any, lifetime: MountL
 			const dispose = effect(fn);
 			if (!isActive()) { dispose(); return dispose; }
 
-			return ownObserver(instance.__gyos_effects__ ??= [], dispose);
+			return ownObserver(lifetime.observers ??= [], dispose);
 		}
 	};
 }
