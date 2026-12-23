@@ -29,6 +29,45 @@ describe('router swap/morph', () => {
 		expect(span.textContent).toBe('New');
 	});
 
+	it('round-trips highlighted and plain code without leaking or dropping whitespace', async () => {
+		const target = document.createElement('main');
+		const source = document.createElement('main');
+		const highlighted = '<pre><code><span>one</span>\n  \n\t<span>two</span>  </code></pre>';
+		const plain = '<pre><code>  three\n\n    four\n</code></pre>';
+		target.innerHTML = highlighted;
+		const code = target.querySelector('code');
+
+		for (const html of [plain, highlighted, plain]) {
+			source.innerHTML = html;
+			await performSwap(target, source, 'morph');
+			expect(target.querySelector('code')).toBe(code);
+			expect(target.innerHTML).toBe(source.innerHTML);
+		}
+	});
+
+	it('updates whitespace in a partial target inside pre, including nested tokens', async () => {
+		const pre = document.createElement('pre');
+		pre.innerHTML = '<code><span> </span>\n</code>';
+		const code = pre.querySelector('code')!;
+		const source = document.createElement('code');
+		source.innerHTML = '<span>\t\n  </span>   ';
+
+		await performSwap(code, source, 'morph');
+		expect(code.innerHTML).toBe(source.innerHTML);
+	});
+
+	it('treats whitespace as content in pre but ignores layout indentation outside it', async () => {
+		const target = document.createElement('div');
+		const source = document.createElement('div');
+		target.innerHTML = '\n  <pre>   </pre>\n  <input>';
+		source.innerHTML = '<pre>\t\n  </pre><input>';
+		const input = target.querySelector('input');
+
+		await performSwap(target, source, 'morph');
+		expect(target.querySelector('pre')!.textContent).toBe('\t\n  ');
+		expect(target.querySelector('input')).toBe(input);
+	});
+
 	it('runs executeScripts after swap', async () => {
 		const target = document.createElement('div');
 		const source = document.createElement('div');

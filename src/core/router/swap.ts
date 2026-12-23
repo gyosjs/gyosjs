@@ -226,7 +226,7 @@ function morph(target: HTMLElement, src: HTMLElement): void {
 		}
 	};
 
-	const morphNode = (fromNode: Node | null, toNode: Node | null) => {
+	const morphNode = (fromNode: Node | null, toNode: Node | null, insidePre: boolean) => {
         if (!fromNode || !toNode) return;
         if (fromNode === toNode) return;
 
@@ -259,8 +259,10 @@ function morph(target: HTMLElement, src: HTMLElement): void {
         // Sync attributes
 		syncAttributes(fromNode, toNode);
 
-        const filterNodes = (list: NodeListOf<ChildNode> | ChildNode[]): ChildNode[] =>
-            Array.from(list).filter(
+        // Whitespace between highlighted tokens is content anywhere inside <pre>.
+        const preserveWhitespace = insidePre || fromNode.tagName === 'PRE';
+        const filterNodes = (list: NodeListOf<ChildNode>): ChildNode[] =>
+            preserveWhitespace ? Array.from(list) : Array.from(list).filter(
                 node => !(node.nodeType === Node.TEXT_NODE && (node.textContent || '').trim() === '')
             );
 
@@ -359,13 +361,13 @@ function morph(target: HTMLElement, src: HTMLElement): void {
             const toKey = toChild instanceof Element ? keyFor(toChild) : '';
 
             if (fromKey && toKey && fromKey === toKey) {
-                morphNode(fromChild, toChild);
+                morphNode(fromChild, toChild, preserveWhitespace);
                 idx++;
                 continue;
             }
 
             if (!fromKey && !toKey && fromChild.nodeType === toChild.nodeType) {
-                morphNode(fromChild, toChild);
+                morphNode(fromChild, toChild, preserveWhitespace);
                 idx++;
                 continue;
             }
@@ -380,5 +382,6 @@ function morph(target: HTMLElement, src: HTMLElement): void {
 		restoreDirtyFormState(fromNode, dirtyFormState);
     };
 
-    morphNode(target, src);
+    // A partial refresh may start at a descendant such as <pre><code id="target">.
+    morphNode(target, src, !!target.parentElement?.closest('pre'));
 }
