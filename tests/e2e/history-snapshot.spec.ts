@@ -15,7 +15,7 @@ for (const build of ['standard', 'csp']) {
 				const content = name === 'other' ? '<h1>Other</h1>'
 					: `<h1>Catalog</h1><input g-persist="draft" id="draft">${results}`;
 				return route.fulfill({ contentType: 'text/html; charset=utf-8', body: partial ? results : `<!doctype html>
-					<html lang="${name === 'other' ? 'vi' : 'en'}"><head><title>${name}</title>
+					<html lang="${name === 'other' ? 'vi' : 'en'}"><head><meta charset="utf-8"><title>${name}</title>
 					<script src="/snapshot-runtime.js"></script></head>
 					<body g-boost><main g-outlet>${content}</main></body></html>` });
 			});
