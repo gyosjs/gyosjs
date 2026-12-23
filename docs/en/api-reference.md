@@ -511,6 +511,7 @@ Use this when only one branch should exist at a time.
 Notes:
 
 - `g-key` is strongly recommended
+- **Unreleased ([#70](https://github.com/gyosjs/gyosjs/issues/70)).** On a repeated root such as `<li *for="row, i in rows" *if="row.visible" g-key="row.id">`, Gyos evaluates the condition per item. The index refers to the source array. A hidden row unmounts. Restoring it creates fresh DOM. For an alternative branch per row, nest the `*if` and `*else` inside the row.
 - if no explicit index variable is declared, use `$index`
 - list rendering supports keyed reuse and transitions
 - Use a stable, unique key such as `g-key="row.id"` for editable rows. A pending `g-model.debounce` edit follows the row during reordering. Removing the row cancels the edit when its leave transition starts.

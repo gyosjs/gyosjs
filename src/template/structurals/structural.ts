@@ -153,6 +153,10 @@ export function processForDirective(element: HTMLElement, currentScope: any): vo
 	const keyExpr = template.getAttribute('g-key');
 	const hasKey = !!keyExpr;
 	if (hasKey) template.removeAttribute('g-key');
+	// A keyed row must keep a concrete root. Filter it before placement so
+	// processIfChain cannot replace that root with a separate comment anchor.
+	const condition = hasKey ? template.getAttribute('*if') : null;
+	if (condition !== null) template.removeAttribute('*if');
 
 	const placeholder = document.createComment('*for');
 	(placeholder as any).__gyos_static__ = isInStaticTree(element);
@@ -187,8 +191,7 @@ export function processForDirective(element: HTMLElement, currentScope: any): vo
 		prevListRef = list;
 		prevVersionValue = versionValue;
 
-		// Only the key expression and the list structure affect keyed placement.
-		const keys = keyExpr ? collectKeys(list, itemVar, keyExpr, currentScope) : null;
+		const keys = keyExpr ? collectKeys(list, itemVar, keyExpr, currentScope, condition) : null;
 		untrack(() => {
 			if (keys) {
 				// Key-based diffing
@@ -201,7 +204,7 @@ export function processForDirective(element: HTMLElement, currentScope: any): vo
 	});
 }
 
-function collectKeys(list: any[], itemVar: string, expr: string, parent: any): Map<any, number> {
+function collectKeys(list: any[], itemVar: string, expr: string, parent: any, condition: string | null): Map<any, number> {
 	const [item, index = '$index'] = itemVar.split(',').map(name => name.trim());
 	const keys = new Map<any, number>();
 	// Temporary key evaluation needs no per-row signal. Reading the array here
@@ -212,6 +215,7 @@ function collectKeys(list: any[], itemVar: string, expr: string, parent: any): M
 		if (!untrack(() => i in list)) continue;
 		scope[item] = untrack(() => list[i]);
 		scope[index] = i;
+		if (condition !== null && !evaluateExpression(condition, scope, false)) continue;
 		keys.set(evaluateExpression(expr, scope, false), i);
 	}
 	return keys;
@@ -331,10 +335,6 @@ function processForSimple(
 		}
 	}
 
-	// Render new items
-	// Track last inserted node to maintain order
-	let lastInserted: Node = placeholder;
-
 	list.forEach((_, index) => {
 		const clone = getCachedTemplate(template);
 		const itemScope = createChildScope(currentScope, itemVar, list, index);
@@ -359,9 +359,8 @@ function processForSimple(
 			});
 		}
 
-		// Insert AFTER last inserted node to maintain order
-		placeholder.parentNode?.insertBefore(clone, lastInserted.nextSibling);
-		lastInserted = clone; // Update last inserted reference
+		// A preceding clone may have been replaced by an *if anchor or moved.
+		end.parentNode?.insertBefore(clone, end);
 
 		// Process (this parses {} expressions and applies bindings)
 		processFunction && processFunction(clone, itemScope, true);

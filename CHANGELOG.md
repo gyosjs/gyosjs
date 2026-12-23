@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Keep conditional `*for` rows inside the loop and dispose hidden keyed rows when an `*if` on the same element changes. ([#70](https://github.com/gyosjs/gyosjs/issues/70))
 - Keep live search and native validation working when field names or IDs overlap form members such as `elements` and `checkValidity`. ([#66](https://github.com/gyosjs/gyosjs/issues/66))
 - Preserve whitespace inside `<pre>` during Boost morphs, including partial updates to nested code blocks. Repeated visits no longer add blank lines after syntax highlighting. ([#64](https://github.com/gyosjs/gyosjs/issues/64))
 - Restore the latest partial HTML after replacing a history entry. Back and Forward use the full outlet when the replacement changes regions. ([#60](https://github.com/gyosjs/gyosjs/issues/60))
