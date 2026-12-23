@@ -262,7 +262,11 @@ export function processFormDirective(form: HTMLFormElement, scope: any): void {
                     approveNextFormSubmission(form);
                     replayingSubmission = true;
                     try {
-                        form.requestSubmit(submitter);
+                        // A named control may mask the method. Preserve callable
+                        // overrides, including application-provided polyfills.
+                        const submit = typeof form.requestSubmit === 'function'
+                            ? form.requestSubmit : HTMLFormElement.prototype.requestSubmit;
+                        submit.call(form, submitter);
                     } finally {
                         // requestSubmit dispatches synchronously. If native validation or
                         // another listener stopped it, do not leak approval state.

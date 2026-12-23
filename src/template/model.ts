@@ -49,7 +49,9 @@ let restoringDrafts: ModelDrafts | undefined;
 
 export function flushFormModels(form: HTMLFormElement): void {
     batch(() => {
-        for (const control of Array.from(form.elements)) pendingUpdates.get(control)?.();
+        // A control named "elements" shadows the live collection on the form.
+        const controls: HTMLFormControlsCollection = Reflect.get(HTMLFormElement.prototype, 'elements', form);
+        for (const control of Array.from(controls)) pendingUpdates.get(control)?.();
     });
 }
 
