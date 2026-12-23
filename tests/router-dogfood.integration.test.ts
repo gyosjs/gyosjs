@@ -30,6 +30,23 @@ describe('dogfood router integration', () => {
 		document.documentElement.removeAttribute('data-theme');
 	});
 
+	it('reuses a fragment snapshot only for the original target', async () => {
+		document.body.innerHTML = '<main g-outlet><div id="list" g-snapshot></div><aside id="cart"></aside></main>';
+		const url = location.origin + '/catalog';
+		vi.stubGlobal('fetch', vi.fn()
+			.mockResolvedValueOnce(response('<div id="list">Tea</div>', 200, url))
+			.mockResolvedValueOnce(response(page('', '<aside id="cart">Empty</aside>'), 200, url)));
+		const request = { url, method: 'GET', targetSelector: '#list', changeState: false };
+		await __routerTest.navigate(request);
+		document.querySelector('#list')!.textContent = 'Coffee';
+		await __routerTest.navigate({ ...request, popstate: true });
+		expect(document.querySelector('#list')?.textContent).toBe('Tea');
+		expect(fetch).toHaveBeenCalledTimes(1);
+		await __routerTest.navigate({ ...request, popstate: true, targetSelector: '#cart' });
+		expect(document.querySelector('#cart')?.textContent).toBe('Empty');
+		expect(fetch).toHaveBeenCalledTimes(2);
+	});
+
 	it('syncs lang/dir for full HTML and snapshot history without changing client attributes', async () => {
 		document.documentElement.dataset.theme = 'dark';
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(page('lang="ar" dir="rtl"'))));

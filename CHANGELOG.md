@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Restore the full outlet on Back or Forward when a cached `g-snapshot` contains only a different region. ([#73](https://github.com/gyosjs/gyosjs/issues/73))
 - Preserve row order, keyed identity and source cleanup for `g-portal` on a repeated root. ([#71](https://github.com/gyosjs/gyosjs/issues/71))
 - Keep conditional `*for` rows inside the loop and dispose hidden keyed rows when an `*if` on the same element changes. ([#70](https://github.com/gyosjs/gyosjs/issues/70))
 - Keep sibling `$watch`, `$effect` and `onUpdate` subscriptions active when one of several roots sharing a scope object unmounts. ([#68](https://github.com/gyosjs/gyosjs/issues/68))

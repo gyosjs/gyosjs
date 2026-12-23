@@ -160,6 +160,8 @@ interface GyosHistoryState {
 interface Snapshot {
 	html: string;
 	fullDocument: boolean;
+	// A selector, an anonymous outlet index, or null for the global outlet.
+	target: string | number | null;
 }
 
 interface BrowserHistoryEntry {
@@ -353,7 +355,7 @@ function isFullDocument(html: string): boolean {
 	return /^\s*(?:<!--[^]*?-->\s*)*(?:<!doctype\s+html\b|<html(?:\s|>))/i.test(html);
 }
 
-function saveSnapshot(url: string, html: string): void {
+function saveSnapshot(url: string, html: string, target: Snapshot['target'] = null): void {
 	// create HTMLElement by html string to remove scripts and get clean snapshot
 	const doc = parseNavigationDocument(html);
 	doc.querySelectorAll('#gyos-progress-bar').forEach(node => node.remove());
@@ -365,7 +367,7 @@ function saveSnapshot(url: string, html: string): void {
 	Array.from(doc.scripts).forEach(s => {
 		if (s.hasAttribute('g-script-once')) s.textContent = '';
 	});
-	snapshots.set(url, { html: doc.documentElement.outerHTML, fullDocument: isFullDocument(html) });
+	snapshots.set(url, { html: doc.documentElement.outerHTML, fullDocument: isFullDocument(html), target });
 	log('[GyosRouter] snapshot saved for', url);
 }
 
@@ -863,11 +865,16 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 		let html: string | undefined;
 		let response: Response | undefined = undefined;
 		const urlWithoutHash = canonicalUrl(finalUrl);
+		// A URL reached through a partial swap can later be revisited from a
+		// different page. Only a complete document can serve another target.
+		const snapshotTarget = routerHistoryState.targetSelector ?? routerHistoryState.targetOutletIndex;
+		const cached = opts.popstate && !opts.historyFragment ? snapshots.get(urlWithoutHash) : undefined;
+		const snapshot = cached?.fullDocument || cached?.target === snapshotTarget ? cached : undefined;
 		if (opts.popstate && opts.historyFragment) {
 			log('[GyosRouter] restoring history fragment for', finalUrl);
-		} else if (opts.popstate && snapshots.has(urlWithoutHash)) {
+		} else if (snapshot) {
 			log('[GyosRouter] restoring snapshot for', finalUrl);
-			html = snapshots.get(urlWithoutHash)!.html;
+			html = snapshot.html;
 		} else {
 			// Check preload cache if GET
 			const preloadKey = canonicalUrl(finalUrl, true);
@@ -978,11 +985,10 @@ async function navigateRequest(opts: NavigateOptions): Promise<void> {
 			return;
 		}
 		if (response?.ok && !opts.popstate && target.hasAttribute('g-snapshot')) {
-			saveSnapshot(canonicalUrl(response.url || finalUrl), html!);
+			saveSnapshot(canonicalUrl(response.url || finalUrl), html!, snapshotTarget);
 		}
 		const syncDocumentAttributes = isFullOutletNavigation && destructiveSwap && !currentHead
-			&& !opts.historyFragment && (opts.popstate && snapshots.has(urlWithoutHash)
-				? snapshots.get(urlWithoutHash)!.fullDocument : isFullDocument(html || ''));
+			&& !opts.historyFragment && (snapshot?.fullDocument ?? isFullDocument(html || ''));
 
 		// Pick source fragment
 		const src = opts.historyFragment || restoredSource || (matchedSource instanceof HTMLElement
