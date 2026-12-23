@@ -515,6 +515,7 @@ Use this when only one branch should exist at a time.
 Notes:
 
 - `g-key` is strongly recommended
+- **Unreleased ([#70](https://github.com/gyosjs/gyosjs/issues/70)).** On a repeated root such as `<li *for="row, i in rows" *if="row.visible" g-key="row.id">`, Gyos evaluates the condition per item. The index refers to the source array. A hidden row unmounts. Restoring it creates fresh DOM. For an alternative branch per row, nest the `*if` and `*else` inside the row.
 - if no explicit index variable is declared, use `$index`
 - list rendering supports keyed reuse and transitions
 - Use a stable, unique key such as `g-key="row.id"` for editable rows. A pending `g-model.debounce` edit follows the row during reordering. Removing the row cancels the edit when its leave transition starts.
@@ -689,6 +690,8 @@ Add a duration modifier in milliseconds when one instance needs different timing
 ```
 
 ### `g-portal`
+
+**Unreleased ([#71](https://github.com/gyosjs/gyosjs/issues/71)).** A repeated root can carry `g-portal` directly. For example, `<li *for="row in rows" g-key="row.id" g-portal="#alerts">{row.title}</li>` renders in an existing `<ul id="alerts"></ul>`. Keep the destination mounted for the lifetime of the list. Reordering moves existing keyed elements at the destination. Clearing the list or disposing its source releases the moved rows.
 
 Move a node to another part of the DOM.
 
