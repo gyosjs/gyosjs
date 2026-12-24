@@ -1,6 +1,10 @@
+<div align="center">
+    <a href="https://gyosjs.dev">
+      <img src="./examples/p5-2-no-bg.png" alt="GyosJS logo" width="100" height="100" />
+    </a>
+  
 # GyosJS
-
-<img src="./examples/p5-2-no-bg.png" alt="GyosJS logo" width="100" height="100" />
+</div>
 
 Reactive HTML for server-rendered websites, with fine-grained signals, attribute-driven templates, and MPA boost navigation.
 
